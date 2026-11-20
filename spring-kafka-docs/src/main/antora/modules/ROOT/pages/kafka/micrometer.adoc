@@ -125,6 +125,8 @@ Using Micrometer for observation is now supported, since version 3.0, for the `K
 
 Set `observationEnabled` to `true` on the `KafkaTemplate` and `ContainerProperties` to enable observation; this will disable xref:kafka/micrometer.adoc[Micrometer Timers] because the timers will now be managed with each observation.
 
+Starting with version 4.2.1, the `ShareKafkaMessageListenerContainer` also records a listener observation for each record when observation is enabled.
+
 When observation is enabled for a batch listener and `recordObservationsInBatch` is `false` (the default), a single batch-level observation is created for the whole batch invocation.
 This uses the same low-cardinality meter tags as non-batch listeners so Prometheus does not reject mixed batch and non-batch meters under the `spring.kafka.listener` name.
 See xref:kafka/micrometer.adoc#batch-listener-obs[Batch Listener Observations].
