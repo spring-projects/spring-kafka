@@ -25,6 +25,7 @@ import org.springframework.util.Assert;
  * Supports exception classification.
  *
  * @author Gary Russell
+ * @author João Guilherme Andrade Santos Jacinto
  * @since 2.8
  *
  */
@@ -164,6 +165,16 @@ public abstract class ExceptionClassifier extends KafkaExceptionLogLevelAware {
 	@SuppressWarnings("varargs")
 	public final void addRetryableExceptions(Class<? extends Exception>... exceptionTypes) {
 		add(true, exceptionTypes);
+		retryable(Arrays.stream(exceptionTypes));
+	}
+
+	/**
+	 * Subclasses can override this to receive notification of configuration of
+	 * retryable exceptions.
+	 * @param retryable the retryable exceptions.
+	 * @since 4.2.1
+	 */
+	protected void retryable(Stream<Class<? extends Exception>> retryable) {
 	}
 
 	@SafeVarargs

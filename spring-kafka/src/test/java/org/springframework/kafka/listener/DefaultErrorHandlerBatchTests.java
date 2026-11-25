@@ -64,6 +64,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
  * {@link DefaultErrorHandler} tests for batch listeners.
  *
  * @author Gary Russell
+ * @author João Guilherme Andrade Santos Jacinto
  * @since 2.8
  *
  */
@@ -329,6 +330,61 @@ public class DefaultErrorHandlerBatchTests {
 		verify(retryListener, never()).failedDelivery(any(ConsumerRecords.class), any(), eq(2));
 		verify(recoverer, times(2)).accept(any(), any()); // each record in batch
 		verify(retryListener).recovered(any(ConsumerRecords.class), any());
+	}
+
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	@Test
+	void standardFatalExceptionAddedAsRetryableIsRetriedByFallback() {
+		Consumer mockConsumer = mock(Consumer.class);
+		ConsumerRecordRecoverer recoverer = mock(ConsumerRecordRecoverer.class);
+		DefaultErrorHandler beh = new DefaultErrorHandler(recoverer, new FixedBackOff(0, 2));
+		beh.addRetryableExceptions(ClassCastException.class);
+		RetryListener retryListener = mock(RetryListener.class);
+		beh.setRetryListeners(retryListener);
+		TopicPartition tp = new TopicPartition("foo", 0);
+		ConsumerRecords<?, ?> records = new ConsumerRecords(Collections.singletonMap(tp,
+				List.of(new ConsumerRecord("foo", 0, 0L, 0L, TimestampType.NO_TIMESTAMP_TYPE, 0, 0, null, "foo",
+								new RecordHeaders(), Optional.empty()),
+						new ConsumerRecord("foo", 0, 1L, 0L, TimestampType.NO_TIMESTAMP_TYPE, 0, 0, null, "foo",
+								new RecordHeaders(), Optional.empty()))), Map.of());
+		MessageListenerContainer container = mock(MessageListenerContainer.class);
+		given(container.isRunning()).willReturn(true);
+		beh.handleBatch(new ListenerExecutionFailedException("test", new ClassCastException()),
+				records, mockConsumer, container, () -> {
+					throw new ListenerExecutionFailedException("test", new ClassCastException());
+				});
+		verify(retryListener).failedDelivery(any(ConsumerRecords.class), any(), eq(1));
+		verify(retryListener).failedDelivery(any(ConsumerRecords.class), any(), eq(2));
+		verify(retryListener).failedDelivery(any(ConsumerRecords.class), any(), eq(3));
+		verify(recoverer, times(2)).accept(any(), any()); // each record in batch
+	}
+
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	@Test
+	void defaultFalseIsHonoredByFallbackWhenTheExceptionChanges() {
+		Consumer mockConsumer = mock(Consumer.class);
+		ConsumerRecordRecoverer recoverer = mock(ConsumerRecordRecoverer.class);
+		DefaultErrorHandler beh = new DefaultErrorHandler(recoverer, new FixedBackOff(0, 5));
+		beh.defaultFalse();
+		beh.addRetryableExceptions(IllegalStateException.class);
+		RetryListener retryListener = mock(RetryListener.class);
+		beh.setRetryListeners(retryListener);
+		TopicPartition tp = new TopicPartition("foo", 0);
+		ConsumerRecords<?, ?> records = new ConsumerRecords(Collections.singletonMap(tp,
+				List.of(new ConsumerRecord("foo", 0, 0L, 0L, TimestampType.NO_TIMESTAMP_TYPE, 0, 0, null, "foo",
+								new RecordHeaders(), Optional.empty()))), Map.of());
+		MessageListenerContainer container = mock(MessageListenerContainer.class);
+		given(container.isRunning()).willReturn(true);
+		AtomicInteger invocations = new AtomicInteger();
+		beh.handleBatch(new ListenerExecutionFailedException("test", new IllegalStateException()),
+				records, mockConsumer, container, () -> {
+					invocations.incrementAndGet();
+					// a different exception that is not classified as retryable
+					throw new ListenerExecutionFailedException("test", new IllegalArgumentException());
+				});
+		// the first retry fails with a not retryable exception, so the batch is recovered right away
+		assertThat(invocations.get()).isEqualTo(1);
+		verify(recoverer).accept(any(), any());
 	}
 
 	@Configuration
