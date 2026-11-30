@@ -98,6 +98,7 @@ import static org.mockito.Mockito.verify;
  * @author Ngoc Nhan
  * @author Minju Kim
  * @author João Guilherme Andrade Santos Jacinto
+ * @author Tanishq Choudhary
  *
  * @since 4.0
  */
@@ -311,6 +312,21 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 		assertThat(container.getApplicationEventPublisher()).isSameAs(publisher);
 		assertThat(container.isAutoStartup()).isFalse();
 		assertThat(container.getPhase()).isEqualTo(42);
+	}
+
+	@Test
+	void factoryShouldKeepTheContainerDefaultPhaseWhenNoPhaseIsSet() {
+		ShareKafkaListenerContainerFactory<String, String> factory =
+				new ShareKafkaListenerContainerFactory<>(shareConsumerFactory);
+
+		KafkaListenerEndpoint endpoint = mock(KafkaListenerEndpoint.class);
+		given(endpoint.getTopics()).willReturn(List.of("test-topic"));
+		given(endpoint.getConcurrency()).willReturn(null);
+
+		assertThat(factory.createListenerContainer(endpoint).getPhase())
+				.isEqualTo(AbstractShareKafkaMessageListenerContainer.DEFAULT_PHASE);
+		assertThat(factory.createContainer("test-topic").getPhase())
+				.isEqualTo(AbstractShareKafkaMessageListenerContainer.DEFAULT_PHASE);
 	}
 
 	@Test
