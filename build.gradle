@@ -76,11 +76,11 @@ allprojects {
 		dependencyManagement(platform(libs.com.fasterxml.jackson.bom))
 		dependencyManagement(platform(libs.tools.jackson.bom))
 		dependencyManagement(platform(libs.org.junit.bom))
-		dependencyManagement(platform(libs.spring.framework.bom))
-		dependencyManagement(platform(libs.io.projectreactor.bom))
+		dependencyManagement(enforcedPlatform(libs.spring.framework.bom))
+		dependencyManagement(enforcedPlatform(libs.io.projectreactor.bom))
 		dependencyManagement(platform(libs.apache.logging.log4j.bom))
 		dependencyManagement(platform(libs.spring.data.bom))
-		dependencyManagement(platform(libs.io.micrometer.bom))
+		dependencyManagement(enforcedPlatform(libs.io.micrometer.bom))
 		dependencyManagement(platform(libs.io.micrometer.tracing.bom))
 	}
 }
