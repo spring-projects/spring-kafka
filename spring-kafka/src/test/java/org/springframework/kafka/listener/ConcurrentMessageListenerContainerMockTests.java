@@ -50,6 +50,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
+import org.springframework.beans.DirectFieldAccessor;
+import org.springframework.core.log.LogAccessor;
 import org.springframework.kafka.annotation.KafkaListenerAnnotationBeanPostProcessor;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaResourceHolder;
@@ -2519,6 +2521,114 @@ public class ConcurrentMessageListenerContainerMockTests {
 			failedRecords.clear();
 			failedRecords.addLast(tupleCtor.newInstance(pA_off10_dup, ex, obs));
 			assertThat((Boolean) helper.invoke(listenerConsumer, pA_off10)).isFalse();
+		}
+		finally {
+			container.stop();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	@Test
+	void repauseAfterRebalanceLogsDebugWhenPauseRequested() throws InterruptedException {
+		TopicPartition tp0 = new TopicPartition("foo", 0);
+		Consumer<String, String> consumer = mock();
+		AtomicReference<ConsumerRebalanceListener> rebal = new AtomicReference<>();
+		willAnswer(invocation -> {
+			rebal.set(invocation.getArgument(1));
+			return null;
+		}).given(consumer).subscribe(any(Collection.class), any());
+		CountDownLatch assignLatch = new CountDownLatch(1);
+		AtomicBoolean assigned = new AtomicBoolean();
+		willAnswer(invocation -> {
+			if (!assigned.getAndSet(true)) {
+				rebal.get().onPartitionsAssigned(List.of(tp0));
+				assignLatch.countDown();
+			}
+			Thread.sleep(10);
+			return ConsumerRecords.empty();
+		}).given(consumer).poll(any());
+		ConsumerFactory<String, String> cf = mock();
+		given(cf.createConsumer(any(), any(), any(), any())).willReturn(consumer);
+		given(cf.getConfigurationProperties())
+				.willReturn(Collections.singletonMap(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"));
+		ContainerProperties containerProperties = new ContainerProperties("foo");
+		containerProperties.setGroupId("grp");
+		containerProperties.setMessageListener((MessageListener<String, String>) record -> {
+		});
+		KafkaMessageListenerContainer<String, String> container = new KafkaMessageListenerContainer<>(cf,
+				containerProperties);
+		LogAccessor logger = mock();
+		new DirectFieldAccessor(container).setPropertyValue("logger", logger);
+		container.pause();
+		container.start();
+		try {
+			assertThat(assignLatch.await(10, TimeUnit.SECONDS)).isTrue();
+			verify(consumer).pause(List.of(tp0));
+			verify(logger).debug("Paused consumer resumed by Kafka due to rebalance; "
+					+ "consumer paused again, so the initial poll() will never return any records");
+			verify(logger, never()).warn(any(CharSequence.class));
+		}
+		finally {
+			container.stop();
+		}
+	}
+
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	@Test
+	void repauseAfterRebalanceLogsWarnWhenPausedForPendingOffsets() throws InterruptedException {
+		TopicPartition tp0 = new TopicPartition("foo", 0);
+		TopicPartition tp1 = new TopicPartition("foo", 1);
+		ConsumerRecords<Integer, String> allRecords = new ConsumerRecords<>(
+				Map.of(tp0, List.of(epochRecord(tp0, 0, Optional.of(1)))), Map.of());
+		AtomicInteger pollPhase = new AtomicInteger();
+
+		Consumer consumer = mock(Consumer.class);
+		AtomicReference<ConsumerRebalanceListener> rebal = new AtomicReference<>();
+		willAnswer(invocation -> {
+			rebal.set(invocation.getArgument(1));
+			return null;
+		}).given(consumer).subscribe(any(Collection.class), any());
+		CountDownLatch rebalLatch = new CountDownLatch(1);
+		AtomicReference<Acknowledgment> retainedAck = new AtomicReference<>();
+		willAnswer(inv -> {
+			Thread.sleep(10);
+			switch (pollPhase.getAndIncrement()) {
+				case 0 -> {
+					rebal.get().onPartitionsAssigned(List.of(tp0));
+					return allRecords;
+				}
+				case 1 -> {
+					rebal.get().onPartitionsAssigned(List.of(tp1));
+					rebalLatch.countDown();
+					Acknowledgment ack = retainedAck.get();
+					if (ack != null) {
+						ack.acknowledge();
+					}
+					return ConsumerRecords.empty();
+				}
+				default -> {
+					return ConsumerRecords.empty();
+				}
+			}
+		}).given(consumer).poll(any());
+		ConsumerFactory cf = mock(ConsumerFactory.class);
+		given(cf.createConsumer(any(), any(), any(), any())).willReturn(consumer);
+		given(cf.getConfigurationProperties())
+				.willReturn(Collections.singletonMap(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"));
+		ContainerProperties containerProperties = new ContainerProperties("foo");
+		containerProperties.setGroupId("grp");
+		containerProperties.setAckMode(AckMode.MANUAL);
+		containerProperties.setAsyncAcks(true);
+		containerProperties.setMessageListener(
+				(AcknowledgingMessageListener<Integer, String>) (record, ack) -> retainedAck.set(ack));
+		KafkaMessageListenerContainer container = new KafkaMessageListenerContainer(cf, containerProperties);
+		LogAccessor logger = mock(LogAccessor.class);
+		new DirectFieldAccessor(container).setPropertyValue("logger", logger);
+		container.start();
+		try {
+			assertThat(rebalLatch.await(10, TimeUnit.SECONDS)).isTrue();
+			verify(logger).warn("Paused consumer resumed by Kafka due to rebalance; "
+					+ "consumer paused again, so the initial poll() will never return any records");
 		}
 		finally {
 			container.stop();
