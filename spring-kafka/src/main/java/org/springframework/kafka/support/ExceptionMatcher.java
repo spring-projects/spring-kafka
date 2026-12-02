@@ -133,7 +133,7 @@ public class ExceptionMatcher {
 					return match; // non-default classification
 				}
 				cause = cause.getCause();
-				match = match(cause);
+				match = matchInCache(cause);
 			}
 			while (cause != null && match == this.defaultMatch);
 		}
