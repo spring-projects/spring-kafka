@@ -17,6 +17,8 @@ import java.util.concurrent.TimeoutException;
 
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -153,9 +155,57 @@ class ExceptionMatcherTests {
 	}
 
 	@Test
+	@Timeout(value = 5, threadMode = ThreadMode.SEPARATE_THREAD)
+	void matchWithDeepUnclassifiedCauseChainIsLinear() {
+		ExceptionMatcher matcher = ExceptionMatcher.forDenyList()
+				.add(InterruptedException.class)
+				.traverseCauses(true)
+				.build();
+		Throwable deep = nest(new RuntimeException("root"), 1000);
+		assertThat(matcher.match(deep)).isTrue();
+	}
+
+	@Test
+	@Timeout(value = 5, threadMode = ThreadMode.SEPARATE_THREAD)
+	void matchWithDeeplyNestedClassifiedCause() {
+		ExceptionMatcher matcher = ExceptionMatcher.forDenyList()
+				.add(InterruptedException.class)
+				.traverseCauses(true)
+				.build();
+		Throwable deep = nest(new InterruptedException(), 1000);
+		assertThat(matcher.match(deep)).isFalse();
+	}
+
+	@Test
+	void matchStopsTraversalAtExplicitDefaultClassification() {
+		ExceptionMatcher matcher = new ExceptionMatcher(
+				Map.of(TransientException.class, true, InterruptedException.class, false), true, true);
+		Throwable chain = new RuntimeException(
+				new TransientException(nest(new InterruptedException(), 50)));
+		assertThat(matcher.match(chain)).isTrue();
+	}
+
+	@Test
 	void cacheIsThreadSafe() {
 		ExceptionMatcher exceptionMatcher = ExceptionMatcher.forAllowList().add(IllegalStateException.class).build();
 		assertThat(exceptionMatcher).extracting("entries").isInstanceOf(ConcurrentMap.class);
+	}
+
+	private static Throwable nest(Throwable root, int depth) {
+		Throwable throwable = root;
+		for (int i = 0; i < depth; i++) {
+			throwable = new IllegalStateException("wrapper " + i, throwable);
+		}
+		return throwable;
+	}
+
+	@SuppressWarnings("serial")
+	static class TransientException extends RuntimeException {
+
+		TransientException(Throwable cause) {
+			super("transient", cause);
+		}
+
 	}
 
 	@SuppressWarnings("serial")
