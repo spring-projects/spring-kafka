@@ -1,10 +1,10 @@
 [versions]
 # Spring Portfolio dependencies. Usually managed by release train
-micrometerTracingVersion = "1.8.1-INTERNAL-SNAPSHOT"
-micrometerVersion = "1.18.1-INTERNAL-SNAPSHOT"
-reactorVersion = "2026.0.1-INTERNAL-SNAPSHOT"
-springDataVersion = "2026.1.1-INTERNAL-SNAPSHOT"
-springVersion = "7.1.1-INTERNAL-SNAPSHOT"
+micrometerTracingVersion = "1.8.1"
+micrometerVersion = "1.18.1"
+reactorVersion = "2026.0.1"
+springDataVersion = "2026.1.1"
+springVersion = "7.1.1"
 
 # Third-party dependencies
 assertjVersion = "3.27.7"
