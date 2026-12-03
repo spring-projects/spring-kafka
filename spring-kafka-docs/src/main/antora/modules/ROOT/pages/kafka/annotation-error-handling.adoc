@@ -228,7 +228,7 @@ The exceptions that are considered fatal, by default, are:
 since these exceptions are unlikely to be resolved on a retried delivery.
 
 You can add more exception types to the not-retryable category, or completely replace the map of classified exceptions.
-See the Javadocs for `DefaultErrorHandler.addNotRetryableException()` and `DefaultErrorHandler.setClassifications()` for more information, as well as `ExceptionMatcher`.
+See the Javadocs for `DefaultErrorHandler.addNotRetryableExceptions()` and `DefaultErrorHandler.setClassifications()` for more information, as well as `ExceptionMatcher`.
 
 Here is an example that adds `IllegalArgumentException` to the not-retryable exceptions:
 
@@ -831,7 +831,7 @@ factory.setConsumerFactory(consumerFactory);
 factory.setCommonErrorHandler(errorHandler);
 ----
 
-Then, whenever a batch fails to complete, the `DeliveryAttemptAwareRetryListener` will inject a `KafkaHeaders.DELIVERY_ATTMPT` header into the `ConsumerRecord`.
+Then, whenever a batch fails to complete, the `DeliveryAttemptAwareRetryListener` will inject a `KafkaHeaders.DELIVERY_ATTEMPT` header into the `ConsumerRecord`.
 
 [[li-header]]
 == Listener Info Header
