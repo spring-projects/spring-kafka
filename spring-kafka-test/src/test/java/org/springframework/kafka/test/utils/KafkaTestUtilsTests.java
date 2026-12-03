@@ -8,8 +8,10 @@ package org.springframework.kafka.test.utils;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -26,6 +28,9 @@ import org.springframework.kafka.test.context.EmbeddedKafka;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 
 /**
  * @author Gary Russell
@@ -119,9 +124,33 @@ public class KafkaTestUtilsTests {
 			}
 		}).start();
 		ConsumerRecords<Integer, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 2);
-		assertThat(records.count()).isEqualTo(2);
+		TopicPartition partition = new TopicPartition("multiTopic1", 0);
+		consumer.commitSync(records.nextOffsets());
+		OffsetAndMetadata committed = consumer.committed(Set.of(partition)).get(partition);
 		producer.close();
 		consumer.close();
+		assertThat(records.count()).isEqualTo(2);
+		assertThat(committed).isNotNull().extracting(OffsetAndMetadata::offset).isEqualTo(2L);
+	}
+
+	@Test
+	void getRecordsRetainsNextOffsetsAcrossPolls() {
+		Consumer<Integer, String> consumer = mock();
+		TopicPartition partition = new TopicPartition("topic", 0);
+		TopicPartition other = new TopicPartition("topic", 1);
+		OffsetAndMetadata otherOffset = new OffsetAndMetadata(7L, "other");
+		OffsetAndMetadata lastOffset = new OffsetAndMetadata(4L, "last");
+		var first = new ConsumerRecords<Integer, String>(Map.of(),
+				Map.of(partition, new OffsetAndMetadata(1L), other, otherOffset));
+		var record = new ConsumerRecord<>("topic", 0, 2L, 1, "foo");
+		var second = new ConsumerRecords<>(Map.of(partition, List.of(record)), Map.of(partition, lastOffset));
+		given(consumer.poll(any(Duration.class))).willReturn(first).willReturn(second);
+
+		ConsumerRecords<Integer, String> records = KafkaTestUtils.getRecords(consumer, Duration.ofSeconds(10), 1);
+
+		assertThat(records.records(partition)).containsExactly(record);
+		assertThat(records.nextOffsets())
+				.containsExactlyInAnyOrderEntriesOf(Map.of(partition, lastOffset, other, otherOffset));
 	}
 
 	@Test
