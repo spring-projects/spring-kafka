@@ -110,6 +110,14 @@ They ship in **4.2** only (they cannot be backported to 4.1).
 This lets client-reported metrics be correlated with broker-side telemetry.
 See xref:kafka/kafka-queues.adoc#share-container-client-instance-ids[Client Instance IDs (Telemetry)].
 
+[[x42-share-sync-commit-failures]]
+=== Share Consumer Sync Commit Failures
+
+`commitSync()` reports a per-partition acknowledgement failure in its return value and does not throw.
+`ShareKafkaMessageListenerContainer` now logs each such failure at error level when no `AcknowledgementCommitCallback` is configured, matching the default async-commit failure log.
+A configured callback still receives the failure, and the container does not log it a second time.
+See xref:kafka/kafka-queues.adoc#share-sync-async-commits[Synchronous vs Asynchronous Commits].
+
 [[x42-share-explicit-auto-renew]]
 === Automatic Lock Renewal for Share Consumers in EXPLICIT Mode
 
