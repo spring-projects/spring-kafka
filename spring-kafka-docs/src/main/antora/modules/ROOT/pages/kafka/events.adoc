@@ -132,12 +132,12 @@ The following example shows how to do so:
 [source, java]
 ----
 @Bean
-public KafkaMessageListenerContainer(ConsumerFactory<String, String> consumerFactory) {
+public KafkaMessageListenerContainer<String, String> container(ConsumerFactory<String, String> consumerFactory) {
     ContainerProperties containerProps = new ContainerProperties("topic1", "topic2");
     ...
     containerProps.setIdleEventInterval(60000L);
     ...
-    KafkaMessageListenerContainer<String, String> container = new KafKaMessageListenerContainer<>(consumerFactory, containerProps);
+    KafkaMessageListenerContainer<String, String> container = new KafkaMessageListenerContainer<>(consumerFactory, containerProps);
     return container;
 }
 ----
