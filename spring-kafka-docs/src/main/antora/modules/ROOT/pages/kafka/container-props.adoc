@@ -163,7 +163,7 @@ See `noPollThreshold` and `pollTimeout`.
 
 |[[noPollThreshold]]<<noPollThreshold,`noPollThreshold`>>
 |3.0
-|Multiplied by `pollTimeOut` to determine whether to publish a `NonResponsiveConsumerEvent`.
+|Multiplied by `pollTimeout` to determine whether to publish a `NonResponsiveConsumerEvent`.
 See `monitorInterval`.
 
 |[[observationConvention]]<<observationConvention,`observationConvention`>>
