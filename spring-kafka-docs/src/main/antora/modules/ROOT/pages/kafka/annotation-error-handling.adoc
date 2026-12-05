@@ -750,7 +750,7 @@ Here is an example that adds `IllegalArgumentException` to the not-retryable exc
 @Bean
 public DefaultAfterRollbackProcessor errorHandler(BiConsumer<ConsumerRecord<?, ?>, Exception> recoverer) {
     DefaultAfterRollbackProcessor processor = new DefaultAfterRollbackProcessor(recoverer);
-    processor.addNotRetryableException(IllegalArgumentException.class);
+    processor.addNotRetryableExceptions(IllegalArgumentException.class);
     return processor;
 }
 ----
