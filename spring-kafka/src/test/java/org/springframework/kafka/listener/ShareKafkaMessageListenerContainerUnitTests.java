@@ -39,6 +39,12 @@ import org.apache.kafka.common.Uuid;
 import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -96,6 +102,7 @@ import static org.mockito.Mockito.verify;
  * @author Jiyeon Kim
  * @author Ngoc Nhan
  * @author Minju Kim
+ * @author Karan Kumar Ratra
  *
  * @since 4.0
  */
@@ -530,6 +537,130 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 		verify(mockConsumer).commitAsync();
 		verify(mockConsumer, never()).commitSync();
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void shouldLogSyncCommitPartitionFailureWhenNoCallbackConfigured() throws Exception {
+		ShareConsumerFactory<String, String> mockFactory = mock(ShareConsumerFactory.class);
+		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
+
+		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+
+		TopicIdPartition failed = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 0));
+		TopicIdPartition succeeded = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 1));
+		KafkaException failure = new KafkaException("invalid record state");
+		given(mockConsumer.commitSync()).willReturn(Map.of(
+				failed, Optional.of(failure),
+				succeeded, Optional.empty()));
+
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
+		ConsumerRecords<String, String> records = new ConsumerRecords<>(
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+		stubOneBatchThenEmpty(mockConsumer, records);
+
+		CapturingAppender appender = attachAppender();
+		try {
+			CountDownLatch latch = new CountDownLatch(1);
+			ContainerProperties containerProperties = new ContainerProperties("test-topic");
+			containerProperties.setMessageListener((MessageListener<String, String>) rec -> latch.countDown());
+
+			ShareKafkaMessageListenerContainer<String, String> container =
+					new ShareKafkaMessageListenerContainer<>(mockFactory, containerProperties);
+			container.setBeanName("syncCommitFailureContainer");
+			container.start();
+
+			assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+			container.stop();
+
+			assertThat(appender.messages())
+					.filteredOn(message -> message.contains("Sync acknowledgement commit failed for partition"))
+					.singleElement()
+					.satisfies(message -> {
+						assertThat(message).contains(failed.toString());
+						assertThat(message).contains("invalid record state");
+						assertThat(message).doesNotContain(succeeded.toString());
+					});
+			verify(mockConsumer, never()).setAcknowledgementCommitCallback(any());
+		}
+		finally {
+			detachAppender(appender);
+		}
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void shouldNotLogSyncCommitPartitionFailureWhenCallbackConfigured() throws Exception {
+		ShareConsumerFactory<String, String> mockFactory = mock(ShareConsumerFactory.class);
+		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
+
+		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+
+		TopicIdPartition failed = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 0));
+		given(mockConsumer.commitSync())
+				.willReturn(Map.of(failed, Optional.of(new KafkaException("invalid record state"))));
+
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
+		ConsumerRecords<String, String> records = new ConsumerRecords<>(
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+		stubOneBatchThenEmpty(mockConsumer, records);
+
+		CapturingAppender appender = attachAppender();
+		try {
+			CountDownLatch latch = new CountDownLatch(1);
+			ContainerProperties containerProperties = new ContainerProperties("test-topic");
+			containerProperties.setAcknowledgementCommitCallback((offsets, exception) -> {
+				// The client delivers this failure. The container must not log it again.
+			});
+			containerProperties.setMessageListener((MessageListener<String, String>) rec -> latch.countDown());
+
+			ShareKafkaMessageListenerContainer<String, String> container =
+					new ShareKafkaMessageListenerContainer<>(mockFactory, containerProperties);
+			container.setBeanName("syncCommitCallbackContainer");
+			container.start();
+
+			assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+			container.stop();
+
+			assertThat(appender.messages())
+					.noneMatch(message -> message.contains("Sync acknowledgement commit failed for partition"));
+			verify(mockConsumer).setAcknowledgementCommitCallback(any());
+		}
+		finally {
+			detachAppender(appender);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void stubOneBatchThenEmpty(ShareConsumer<String, String> mockConsumer,
+			ConsumerRecords<String, String> records) {
+
+		AtomicBoolean firstPoll = new AtomicBoolean(true);
+		given(mockConsumer.poll(any())).willAnswer(invocation -> {
+			if (firstPoll.compareAndSet(true, false)) {
+				return records;
+			}
+			Thread.sleep(50);
+			return ConsumerRecords.empty();
+		});
+	}
+
+	private static CapturingAppender attachAppender() {
+		Logger logger = (Logger) LogManager.getLogger(ShareKafkaMessageListenerContainer.class);
+		CapturingAppender appender = new CapturingAppender(logger.getLevel());
+		appender.start();
+		logger.addAppender(appender);
+		logger.setLevel(Level.ERROR);
+		return appender;
+	}
+
+	private static void detachAppender(CapturingAppender appender) {
+		Logger logger = (Logger) LogManager.getLogger(ShareKafkaMessageListenerContainer.class);
+		logger.removeAppender(appender);
+		logger.setLevel(appender.previousLevel());
+		appender.stop();
 	}
 
 	@Test
@@ -2194,6 +2325,36 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 						partition -> new ArrayList<>()).add(record);
 			});
 			return new ConsumerRecords<>(byPartition, Map.of());
+		}
+
+	}
+
+	private static final class CapturingAppender extends AbstractAppender {
+
+		private final List<String> messages = new ArrayList<>();
+
+		private final @Nullable Level previousLevel;
+
+		private CapturingAppender(@Nullable Level previousLevel) {
+			super("sync-commit-failures", null, null, true, Property.EMPTY_ARRAY);
+			this.previousLevel = previousLevel;
+		}
+
+		private @Nullable Level previousLevel() {
+			return this.previousLevel;
+		}
+
+		@Override
+		public void append(LogEvent event) {
+			String message = event.getMessage().getFormattedMessage();
+			if (event.getThrown() != null && event.getThrown().getMessage() != null) {
+				message = message + " " + event.getThrown().getMessage();
+			}
+			this.messages.add(message);
+		}
+
+		private List<String> messages() {
+			return this.messages;
 		}
 
 	}
