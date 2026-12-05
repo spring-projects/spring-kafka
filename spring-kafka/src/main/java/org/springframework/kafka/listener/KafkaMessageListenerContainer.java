@@ -4301,8 +4301,14 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 					ListenerConsumer.this.consumer.pause(partitions);
 					ListenerConsumer.this.consumerPaused = true;
-					ListenerConsumer.this.logger.warn("Paused consumer resumed by Kafka due to rebalance; "
-							+ "consumer paused again, so the initial poll() will never return any records");
+					String message = "Paused consumer resumed by Kafka due to rebalance; "
+							+ "consumer paused again, so the initial poll() will never return any records";
+					if (isPauseRequested()) {
+						ListenerConsumer.this.logger.debug(message);
+					}
+					else {
+						ListenerConsumer.this.logger.warn(message);
+					}
 					ListenerConsumer.this.logger.debug(() -> "Paused consumption from: " + partitions);
 					publishConsumerPausedEvent(partitions, "Re-paused after rebalance");
 				}
