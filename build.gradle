@@ -323,6 +323,7 @@ project ('spring-kafka') {
 
 		testImplementation project (':spring-kafka-test')
 		testImplementation 'io.projectreactor:reactor-test'
+		testImplementation 'org.apache.logging.log4j:log4j-core'
 		testImplementation libs.org.mockito.junit.jupiter
 		testImplementation libs.org.hibernate.validator
 		testImplementation 'io.micrometer:micrometer-tracing-integration-test'
