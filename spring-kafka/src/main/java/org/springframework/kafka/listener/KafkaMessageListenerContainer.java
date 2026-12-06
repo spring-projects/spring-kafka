@@ -2840,6 +2840,10 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				this.batchFailed = true;
 				failureTimer(sample, null, e);
 				batchInterceptAfter(records, e);
+				// A transactional error handler can commit the prefix outside the listener transaction.
+				if (this.transactionTemplate == null && records != recordsArg) {
+					throw ListenerUtils.attachBatchFailureContext(e, records);
+				}
 				throw e;
 			}
 		}
@@ -3458,10 +3462,11 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		private RuntimeException decorateException(Exception ex) {
 			Exception toHandle = ex;
-			if (toHandle instanceof ListenerExecutionFailedException) {
+			if (toHandle instanceof ListenerExecutionFailedException listenerFailure) {
 				String message = toHandle.getMessage() == null ? "Error occurred" : toHandle.getMessage();
 				toHandle = new ListenerExecutionFailedException(message, this.consumerGroupId,
-						toHandle.getCause()); // NOSONAR restored below
+						toHandle.getCause(), // NOSONAR restored below
+						this.transactionTemplate == null ? listenerFailure.getBatchFailureContext() : null);
 				fixStackTrace(ex, toHandle);
 			}
 			else {
