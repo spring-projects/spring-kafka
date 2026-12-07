@@ -335,11 +335,31 @@ class KafkaBackoffAwareMessageListenerAdapterTests {
 	}
 
 	@Test
-	void shouldHandleVeryLargeMaxConfiguredBackOff() {
+	void shouldHonorBackoffHeaderWhenMaxConfiguredBackOffIsVeryLarge() {
+		byte[] oneYearAhead = timestampBytes(Duration.ofDays(365));
+		given(data.headers()).willReturn(headers);
+		given(headers.lastHeader(RetryTopicHeaders.DEFAULT_HEADER_BACKOFF_TIMESTAMP)).willReturn(header);
+		given(header.value()).willReturn(oneYearAhead);
+		given(data.topic()).willReturn(testTopic);
+		given(data.partition()).willReturn(testPartition);
+		long dueTimestamp = new BigInteger(oneYearAhead).longValue();
+		given(kafkaConsumerBackoffManager.createContext(dueTimestamp, listenerId, topicPartition, consumer))
+				.willReturn(context);
+
 		KafkaBackoffAwareMessageListenerAdapter<Object, Object> adapter =
 				new KafkaBackoffAwareMessageListenerAdapter<>(delegate, kafkaConsumerBackoffManager, listenerId, clock);
-
 		adapter.setMaxConfiguredBackOff(Duration.ofMillis(Long.MAX_VALUE));
+
+		adapter.onMessage(data, ack, consumer);
+
+		then(kafkaConsumerBackoffManager).should(times(1)).backOffIfNecessary(context);
+		then(delegate).should(times(1)).onMessage(data, ack, consumer);
+	}
+
+	@Test
+	void shouldRejectNegativeMaxConfiguredBackOff() {
+		KafkaBackoffAwareMessageListenerAdapter<Object, Object> adapter =
+				new KafkaBackoffAwareMessageListenerAdapter<>(delegate, kafkaConsumerBackoffManager, listenerId, clock);
 
 		assertThatThrownBy(() -> adapter.setMaxConfiguredBackOff(Duration.ofMillis(-1)))
 				.isInstanceOf(IllegalArgumentException.class);

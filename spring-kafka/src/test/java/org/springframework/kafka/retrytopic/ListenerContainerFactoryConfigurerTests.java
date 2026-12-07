@@ -207,8 +207,8 @@ class ListenerContainerFactoryConfigurerTests {
 		String testListenerId = "testListenerId";
 		String retryTopic = "test-topic-retry";
 		long twoDays = Duration.ofDays(2).toMillis();
-		DestinationTopicResolver destinationTopicResolver = mock(DestinationTopicResolver.class);
-		DestinationTopic destinationTopic = mock(DestinationTopic.class);
+		DestinationTopicResolver destinationTopicResolver = mock();
+		DestinationTopic destinationTopic = mock();
 		given(destinationTopic.getDestinationDelay()).willReturn(twoDays);
 		given(destinationTopicResolver.getDestinationTopicByName(testListenerId, retryTopic))
 				.willReturn(destinationTopic);
@@ -249,8 +249,8 @@ class ListenerContainerFactoryConfigurerTests {
 		String testListenerId = "testListenerId";
 		String retryTopic = "test-topic-retry";
 		long twoDays = Duration.ofDays(2).toMillis();
-		DestinationTopicResolver destinationTopicResolver = mock(DestinationTopicResolver.class);
-		DestinationTopic destinationTopic = mock(DestinationTopic.class);
+		DestinationTopicResolver destinationTopicResolver = mock();
+		DestinationTopic destinationTopic = mock();
 		given(destinationTopic.getDestinationDelay()).willReturn(twoDays);
 		given(destinationTopicResolver.getDestinationTopicByName(testListenerId, retryTopic))
 				.willReturn(destinationTopic);
