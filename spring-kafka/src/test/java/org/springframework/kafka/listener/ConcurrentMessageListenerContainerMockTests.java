@@ -2530,7 +2530,7 @@ public class ConcurrentMessageListenerContainerMockTests {
 	@SuppressWarnings("unchecked")
 	@Test
 	void repauseAfterRebalanceLogsDebugWhenPauseRequested() throws InterruptedException {
-		TopicPartition tp0 = new TopicPartition("foo", 0);
+		TopicPartition tp0 = new TopicPartition("topic", 0);
 		Consumer<String, String> consumer = mock();
 		AtomicReference<ConsumerRebalanceListener> rebal = new AtomicReference<>();
 		willAnswer(invocation -> {
@@ -2551,8 +2551,8 @@ public class ConcurrentMessageListenerContainerMockTests {
 		given(cf.createConsumer(any(), any(), any(), any())).willReturn(consumer);
 		given(cf.getConfigurationProperties())
 				.willReturn(Collections.singletonMap(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"));
-		ContainerProperties containerProperties = new ContainerProperties("foo");
-		containerProperties.setGroupId("grp");
+		ContainerProperties containerProperties = new ContainerProperties("topic");
+		containerProperties.setGroupId("group");
 		containerProperties.setMessageListener((MessageListener<String, String>) record -> {
 		});
 		KafkaMessageListenerContainer<String, String> container = new KafkaMessageListenerContainer<>(cf,
@@ -2573,16 +2573,16 @@ public class ConcurrentMessageListenerContainerMockTests {
 		}
 	}
 
-	@SuppressWarnings({ "unchecked", "rawtypes" })
+	@SuppressWarnings("unchecked")
 	@Test
 	void repauseAfterRebalanceLogsWarnWhenPausedForPendingOffsets() throws InterruptedException {
-		TopicPartition tp0 = new TopicPartition("foo", 0);
-		TopicPartition tp1 = new TopicPartition("foo", 1);
+		TopicPartition tp0 = new TopicPartition("topic", 0);
+		TopicPartition tp1 = new TopicPartition("topic", 1);
 		ConsumerRecords<Integer, String> allRecords = new ConsumerRecords<>(
 				Map.of(tp0, List.of(epochRecord(tp0, 0, Optional.of(1)))), Map.of());
 		AtomicInteger pollPhase = new AtomicInteger();
 
-		Consumer consumer = mock(Consumer.class);
+		Consumer<Integer, String> consumer = mock();
 		AtomicReference<ConsumerRebalanceListener> rebal = new AtomicReference<>();
 		willAnswer(invocation -> {
 			rebal.set(invocation.getArgument(1));
@@ -2611,18 +2611,19 @@ public class ConcurrentMessageListenerContainerMockTests {
 				}
 			}
 		}).given(consumer).poll(any());
-		ConsumerFactory cf = mock(ConsumerFactory.class);
+		ConsumerFactory<Integer, String> cf = mock();
 		given(cf.createConsumer(any(), any(), any(), any())).willReturn(consumer);
 		given(cf.getConfigurationProperties())
 				.willReturn(Collections.singletonMap(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest"));
-		ContainerProperties containerProperties = new ContainerProperties("foo");
-		containerProperties.setGroupId("grp");
+		ContainerProperties containerProperties = new ContainerProperties("topic");
+		containerProperties.setGroupId("group");
 		containerProperties.setAckMode(AckMode.MANUAL);
 		containerProperties.setAsyncAcks(true);
 		containerProperties.setMessageListener(
 				(AcknowledgingMessageListener<Integer, String>) (record, ack) -> retainedAck.set(ack));
-		KafkaMessageListenerContainer container = new KafkaMessageListenerContainer(cf, containerProperties);
-		LogAccessor logger = mock(LogAccessor.class);
+		KafkaMessageListenerContainer<Integer, String> container = new KafkaMessageListenerContainer<>(cf,
+				containerProperties);
+		LogAccessor logger = mock();
 		new DirectFieldAccessor(container).setPropertyValue("logger", logger);
 		container.start();
 		try {
