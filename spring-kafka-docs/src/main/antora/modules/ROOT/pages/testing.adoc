@@ -106,7 +106,7 @@ The following listing shows those method signatures:
  * @param consumer the consumer.
  * @param topic the topic.
  * @return the record.
- * @throws org.junit.ComparisonFailure if exactly one record is not received.
+ * @throws IllegalStateException if exactly one record is not received.
  */
 public static <K, V> ConsumerRecord<K, V> getSingleRecord(Consumer<K, V> consumer, String topic) { ... }
 
@@ -178,7 +178,7 @@ You can use the same broker for multiple test classes with something similar to 
 ----
 public final class EmbeddedKafkaHolder {
 
-    private static EmbeddedKafkaBroker embeddedKafka = new EmbeddedKafkaZKBroker(1, false)
+    private static EmbeddedKafkaBroker embeddedKafka = new EmbeddedKafkaKraftBroker(1, 1)
             .brokerListProperty("spring.kafka.bootstrap-servers");
 
     private static volatile boolean started;
