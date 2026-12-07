@@ -6,6 +6,8 @@ Since version 2.7 you can pause and resume the consumption of specific partition
 The pausing and resuming take place respectively before and after the `poll()` similar to the `pause()` and `resume()` methods.
 The `isPartitionPauseRequested()` method returns true if pause for that partition has been requested.
 The `isPartitionPaused()` method returns true if that partition has effectively been paused.
+A partition pause requested while the container is paused is also tracked, so `isPartitionPaused()` returns true for that partition and a later `resume()` of the container does not resume it.
+Previously, such a partition was reported as not paused, was resumed with the container and included in the `ConsumerResumedEvent`, and was paused again before the next poll.
 
 With a `ConcurrentMessageListenerContainer`, a partition pause is remembered by the container and applied to the child containers created by each `start()`.
 A pause requested before the container is started, or before it is stopped and started again, therefore remains in effect; call `resumePartition()` to resume consumption from that partition.
