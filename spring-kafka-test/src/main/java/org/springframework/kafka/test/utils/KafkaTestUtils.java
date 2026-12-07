@@ -384,6 +384,7 @@ public final class KafkaTestUtils {
 	public static <K, V> ConsumerRecords<K, V> getRecords(Consumer<K, V> consumer, Duration timeout, int minRecords) {
 		logger.debug("Polling...");
 		Map<TopicPartition, List<ConsumerRecord<K, V>>> records = new HashMap<>();
+		Map<TopicPartition, OffsetAndMetadata> nextOffsets = new HashMap<>();
 		long remaining = timeout.toMillis();
 		int count = 0;
 		do {
@@ -402,6 +403,7 @@ public final class KafkaTestUtils {
 			}
 			else {
 				count += received.count();
+				nextOffsets.putAll(received.nextOffsets());
 				received.partitions().forEach(tp -> {
 					List<ConsumerRecord<K, V>> recs = records.computeIfAbsent(tp, part -> new ArrayList<>());
 					recs.addAll(received.records(tp));
@@ -410,7 +412,7 @@ public final class KafkaTestUtils {
 			}
 		}
 		while (count < minRecords && remaining > 0);
-		return new ConsumerRecords<>(records, Map.of());
+		return new ConsumerRecords<>(records, nextOffsets);
 	}
 
 	/**
