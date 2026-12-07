@@ -92,8 +92,10 @@ public class KafkaBackoffAwareMessageListenerAdapter<K, V>
 	 * when it is within this back off, plus a small tolerance for clock skew; otherwise
 	 * the header is ignored and the record is processed immediately. Back offs of one
 	 * day or less do not change the default limit of one day.
+	 * <p>The retry topic infrastructure calls this method with the delays configured
+	 * for the retry topics; it is not usually called by user code.
 	 * @param maxConfiguredBackOff the longest configured back off.
-	 * @since 4.2.1
+	 * @since 4.0.10
 	 */
 	public void setMaxConfiguredBackOff(Duration maxConfiguredBackOff) {
 		Assert.notNull(maxConfiguredBackOff, "'maxConfiguredBackOff' cannot be null");
