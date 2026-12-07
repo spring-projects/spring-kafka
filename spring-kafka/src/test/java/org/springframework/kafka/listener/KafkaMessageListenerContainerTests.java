@@ -3012,7 +3012,8 @@ public class KafkaMessageListenerContainerTests {
 		container.resume();
 		assertThat(resumeLatch.await(10, TimeUnit.SECONDS)).isTrue();
 		assertThat(resumed.get(0)).containsExactly(tp0);
-		assertThat(resumedEvents.get(0).getPartitions()).containsExactly(tp0);
+		await().untilAsserted(() -> assertThat(resumedEvents).singleElement()
+				.satisfies(event -> assertThat(event.getPartitions()).containsExactly(tp0)));
 		assertThat(pausedParts).containsExactly(tp1);
 		assertThat(container.isPartitionPaused(tp1)).isTrue();
 		container.stop();
