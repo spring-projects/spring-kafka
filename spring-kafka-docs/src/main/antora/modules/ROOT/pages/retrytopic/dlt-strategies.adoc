@@ -73,7 +73,7 @@ In the latter the consumer ends the execution without forwarding the message.
 [source,java]
 ----
 
-@RetryableTopic(dltProcessingFailureStrategy =
+@RetryableTopic(dltStrategy =
             DltStrategy.FAIL_ON_ERROR)
 @KafkaListener(topics = "my-annotated-topic")
 public void processMessage(MyPojo message) {
@@ -121,7 +121,7 @@ In this case after retrials are exhausted the processing simply ends.
 [source, java]
 ----
 
-@RetryableTopic(dltProcessingFailureStrategy =
+@RetryableTopic(dltStrategy =
             DltStrategy.NO_DLT)
 @KafkaListener(topics = "my-annotated-topic")
 public void processMessage(MyPojo message) {
