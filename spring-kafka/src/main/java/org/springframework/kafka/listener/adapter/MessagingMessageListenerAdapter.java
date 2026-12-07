@@ -841,16 +841,38 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 							"Async Fail", Objects.requireNonNull(source).getPayload()), cause));
 		}
 		catch (Throwable ex) {
-			acknowledge(acknowledgment);
-			if (canAsyncRetry(request, ex) && this.asyncRetryCallback != null) {
+			var retryCallback = this.asyncRetryCallback;
+			if (canAsyncRetry(request, ex) && retryCallback != null) {
 				@SuppressWarnings("unchecked")
 				ConsumerRecord<K, V> record = (ConsumerRecord<K, V>) request;
-				this.asyncRetryCallback.accept(record, (RuntimeException) ex);
+				Runnable retry = () -> retryCallback.accept(record, (RuntimeException) ex);
+				if (acknowledgment instanceof AsyncFailureAcknowledgment asyncAck && asyncAck.isOutOfOrderCommit()) {
+					asyncAck.onFailure(retry);
+				}
+				else {
+					acknowledge(acknowledgment);
+					retry.run();
+				}
 			}
 			else {
+				acknowledge(acknowledgment);
 				this.logger.error(ex, () -> "Future, Mono, or suspend function was completed with an exception for " + source);
 			}
 		}
+	}
+
+	/**
+	 * A record acknowledgment that can hand an asynchronous failure to the container
+	 * while the delivery still belongs to its current poll.
+	 */
+	public interface AsyncFailureAcknowledgment extends Acknowledgment {
+
+		/**
+		 * Schedule error handling for this delivery.
+		 * @param retry the container's failure callback
+		 */
+		void onFailure(Runnable retry);
+
 	}
 
 	private static boolean canAsyncRetry(Object request, Throwable exception) {
