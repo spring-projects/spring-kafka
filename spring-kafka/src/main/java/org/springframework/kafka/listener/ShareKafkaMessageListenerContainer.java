@@ -28,6 +28,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.apache.kafka.clients.consumer.AcknowledgeType;
 import org.apache.kafka.clients.consumer.AcknowledgementCommitCallback;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -45,6 +46,7 @@ import org.apache.kafka.common.errors.CorruptRecordException;
 import org.apache.kafka.common.errors.RecordDeserializationException;
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.log.LogAccessor;
 import org.springframework.core.log.LogMessage;
@@ -57,7 +59,9 @@ import org.springframework.kafka.event.ConsumerStartingEvent;
 import org.springframework.kafka.event.ConsumerStoppedEvent;
 import org.springframework.kafka.event.ConsumerStoppedEvent.Reason;
 import org.springframework.kafka.event.ShareConsumerStoppingEvent;
+import org.springframework.kafka.support.KafkaUtils;
 import org.springframework.kafka.support.ShareAcknowledgment;
+import org.springframework.kafka.support.micrometer.ContainerLifecycleMicrometerHolder;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -112,6 +116,7 @@ import org.springframework.util.StringUtils;
  * @author Jiyeon Kim
  * @author Ngoc Nhan
  * @author Minju Kim
+ * @author Junhyuk Park
  *
  * @since 4.0
  *
@@ -135,6 +140,8 @@ public class ShareKafkaMessageListenerContainer<K, V>
 	private volatile CountDownLatch startLatch = new CountDownLatch(1);
 
 	private volatile boolean consumerStoppedAbnormally;
+
+	private @Nullable ContainerLifecycleMicrometerHolder lifecycleMicrometerHolder;
 
 	/**
 	 * Construct an instance with the supplied configuration properties.
@@ -369,6 +376,41 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		finally {
 			this.lifecycleLock.unlock();
 		}
+	}
+
+	@Override
+	protected void recordContainerStarted() {
+		if (this.lifecycleMicrometerHolder == null) {
+			this.lifecycleMicrometerHolder = obtainLifecycleMicrometerHolder();
+		}
+		if (this.lifecycleMicrometerHolder != null) {
+			this.lifecycleMicrometerHolder.recordStart();
+		}
+	}
+
+	@Override
+	protected void recordContainerStopped() {
+		if (this.lifecycleMicrometerHolder != null) {
+			this.lifecycleMicrometerHolder.recordStop();
+		}
+	}
+
+	private @Nullable ContainerLifecycleMicrometerHolder obtainLifecycleMicrometerHolder() {
+		try {
+			if (KafkaUtils.MICROMETER_PRESENT && getContainerProperties().isMicrometerEnabled()) {
+				ApplicationContext ctx = getApplicationContext();
+				if (ctx != null) {
+					MeterRegistry registry = ctx.getBeanProvider(MeterRegistry.class).getIfUnique();
+					if (registry != null) {
+						return new ContainerLifecycleMicrometerHolder(registry, getBeanName());
+					}
+				}
+			}
+		}
+		catch (IllegalStateException ex) {
+			this.logger.debug(ex, "Could not obtain MeterRegistry for lifecycle metrics");
+		}
+		return null;
 	}
 
 	private void publishConsumerStoppedEvent(@Nullable Throwable throwable) {

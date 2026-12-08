@@ -36,6 +36,7 @@ import org.springframework.util.Assert;
  * @author Soby Chacko
  * @author Ngoc Nhan
  * @author Burak Kalayci
+ * @author Junhyuk Park
  * @since 4.0
  */
 public abstract class AbstractShareKafkaMessageListenerContainer<K, V>
@@ -161,6 +162,9 @@ public abstract class AbstractShareKafkaMessageListenerContainer<K, V>
 				Assert.state(this.containerProperties.getMessageListener() instanceof GenericMessageListener,
 						() -> "A " + GenericMessageListener.class.getName() + " implementation must be provided");
 				doStart();
+				if (isRunning()) {
+					recordContainerStarted();
+				}
 			}
 		}
 		finally {
@@ -173,6 +177,7 @@ public abstract class AbstractShareKafkaMessageListenerContainer<K, V>
 		this.lifecycleLock.lock();
 		try {
 			if (isRunning()) {
+				recordContainerStopped();
 				doStop();
 			}
 		}
@@ -237,6 +242,20 @@ public abstract class AbstractShareKafkaMessageListenerContainer<K, V>
 	protected abstract void doStart();
 
 	protected abstract void doStop();
+
+	/**
+	 * Called when the container is started. Subclasses may override to record metrics.
+	 * @since 4.2.1
+	 */
+	protected void recordContainerStarted() {
+	}
+
+	/**
+	 * Called when the container is stopped. Subclasses may override to record metrics.
+	 * @since 4.2.1
+	 */
+	protected void recordContainerStopped() {
+	}
 
 	@Override
 	public void destroy() {
