@@ -172,6 +172,7 @@ import org.springframework.util.StringUtils;
  * @author Minju Kim
  * @author WooSeung Kim
  * @author Seongyun Hwang
+ * @author SeongHun Na
  */
 public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		extends AbstractMessageListenerContainer<K, V> implements ConsumerPauseResumeEventPublisher {
@@ -4077,13 +4078,36 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			@Override
 			public void onPartitionsLost(Collection<TopicPartition> partitions) {
+				Collection<TopicPartition> lost = stillAssigned(partitions);
+				if (!partitions.isEmpty() && lost.isEmpty()) {
+					ListenerConsumer.this.logger.debug(() -> "Ignoring partitions lost after they were revoked: "
+							+ partitions);
+					return;
+				}
 				if (this.consumerAwareListener != null) {
-					this.consumerAwareListener.onPartitionsLost(ListenerConsumer.this.consumer, partitions);
+					this.consumerAwareListener.onPartitionsLost(ListenerConsumer.this.consumer, lost);
 				}
 				else {
-					Objects.requireNonNull(this.userListener).onPartitionsLost(partitions);
+					Objects.requireNonNull(this.userListener).onPartitionsLost(lost);
 				}
-				onPartitionsRevoked(partitions);
+				onPartitionsRevoked(lost);
+			}
+
+			/*
+			 * The consumer for the KIP-848 protocol calls onPartitionsLost() from close() with
+			 * the partitions it already revoked in unsubscribe(), which the container calls on
+			 * stop (KAFKA-21455, fixed for kafka-clients 4.2.3, 4.3.3, 4.4.1 and 4.5.0). Those
+			 * partitions are no longer assigned, so they must not be reported again.
+			 */
+			private Collection<TopicPartition> stillAssigned(Collection<TopicPartition> partitions) {
+				if (partitions.isEmpty()) {
+					return partitions;
+				}
+				List<TopicPartition> assigned = new ArrayList<>(partitions);
+				synchronized (ListenerConsumer.this.assignedPartitions) {
+					assigned.retainAll(ListenerConsumer.this.assignedPartitions);
+				}
+				return assigned;
 			}
 
 		}
