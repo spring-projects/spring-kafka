@@ -113,6 +113,9 @@ Both counters have the following tag:
 The counters are maintained by the `KafkaMessageListenerContainer`.
 Consequently, for a `ConcurrentMessageListenerContainer`, the counters are recorded per child container, each tagged with the child's bean name (`<name>-0`, `<name>-1`, and so on), rather than a single counter for the parent container.
 
+Starting with version 4.2.1, the `ShareKafkaMessageListenerContainer` also maintains these counters.
+A share container runs all of its consumers itself, so the counters are recorded once per container, tagged with the container's bean name, regardless of `concurrency`.
+
 This feature is useful for monitoring container restarts, detecting unexpected stops, and tracking the lifecycle of listener containers in production environments.
 
 [[observation]]
