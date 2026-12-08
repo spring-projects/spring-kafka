@@ -19,6 +19,7 @@ If your test classpath also has legacy `bcprov-jdk15on` / `bcpkix-jdk15on` artif
 === Container Lifecycle Metrics
 
 The listener container now automatically tracks start and stop counts using Micrometer counters (`spring.kafka.container.start.count` and `spring.kafka.container.stop.count`), tagged with the container bean name.
+Starting with version 4.2.1, the `ShareKafkaMessageListenerContainer` also maintains these counters, once per container regardless of `concurrency`.
 See xref:kafka/micrometer.adoc#monitoring-container-lifecycle[Monitoring Listener Container Lifecycle] for more information.
 
 [[x42-container-factory-kafka-admin]]
