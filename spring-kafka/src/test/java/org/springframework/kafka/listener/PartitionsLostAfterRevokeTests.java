@@ -39,6 +39,9 @@ import static org.mockito.Mockito.mock;
  * already revoked (KAFKA-21455).
  *
  * @author SeongHun Na
+ * @author Soby Chacko
+ *
+ * @since 4.0.10
  */
 class PartitionsLostAfterRevokeTests {
 
@@ -87,7 +90,7 @@ class PartitionsLostAfterRevokeTests {
 	void partitionsStillAssignedAreReportedLost() throws Exception {
 		CountDownLatch lost = new CountDownLatch(1);
 		Consumer<Integer, String> consumer = consumer(new CountDownLatch(0));
-		given(consumer.poll(any(Duration.class))).willAnswer(inv -> {
+		willAnswer(inv -> {
 			Thread.sleep(20);
 			int poll = this.pollCount.getAndIncrement();
 			if (poll == 0) {
@@ -101,7 +104,7 @@ class PartitionsLostAfterRevokeTests {
 				lost.countDown();
 			}
 			return ConsumerRecords.empty();
-		});
+		}).given(consumer).poll(any(Duration.class));
 
 		KafkaMessageListenerContainer<Integer, String> container = container(consumer);
 		container.start();

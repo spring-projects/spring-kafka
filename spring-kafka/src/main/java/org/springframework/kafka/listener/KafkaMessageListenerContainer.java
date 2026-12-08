@@ -4424,8 +4424,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			/*
 			 * The consumer for the KIP-848 protocol calls onPartitionsLost() from close() with
 			 * the partitions it already revoked in unsubscribe(), which the container calls on
-			 * stop (KAFKA-21455, fixed in kafka-clients 4.5.0). Those partitions are no longer
-			 * assigned, so they must not be reported again.
+			 * stop (KAFKA-21455, fixed for kafka-clients 4.2.3, 4.3.3, 4.4.1 and 4.5.0). Those
+			 * partitions are no longer assigned, so they must not be reported again.
 			 */
 			private Collection<TopicPartition> stillAssigned(Collection<TopicPartition> partitions) {
 				if (partitions.isEmpty()) {
