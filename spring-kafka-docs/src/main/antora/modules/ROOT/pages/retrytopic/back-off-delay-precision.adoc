@@ -14,3 +14,12 @@ That being said, for consumers handling a single partition the message's process
 
 IMPORTANT: It is guaranteed that a message will never be processed before its due time.
 
+
+[[back-off-limit]]
+== Back Off Limit
+
+The due time comes from a record header, so the framework limits how far in the future it can be.
+A retry topic's consumer honors a due time up to the longest back off configured for the topics it consumes from, plus one minute to allow for clock differences, and never less than one day.
+If a record's due time is beyond that limit, a warning is logged and the record is processed immediately.
+
+NOTE: Previously (since versions 3.3.16, 4.0.6 and 4.1.0), the limit was always one day, so a configured back off longer than one day was ignored without any warning.
