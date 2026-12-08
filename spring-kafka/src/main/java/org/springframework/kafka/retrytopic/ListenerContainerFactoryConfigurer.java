@@ -6,13 +6,17 @@
 package org.springframework.kafka.retrytopic;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 
+import org.springframework.core.log.LogAccessor;
 import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
 import org.springframework.kafka.config.KafkaListenerContainerFactory;
@@ -42,11 +46,15 @@ import org.springframework.util.backoff.BackOff;
  * @author Tomaz Fernandes
  * @author Gary Russell
  * @author Wang Zhiyang
+ * @author Manoel Angelo
+ * @author Soby Chacko
  *
  * @since 2.7
  *
  */
 public class ListenerContainerFactoryConfigurer {
+
+	private static final LogAccessor LOGGER = new LogAccessor(ListenerContainerFactoryConfigurer.class);
 
 	@Nullable
 	private BackOff providedBlockingBackOff;
@@ -189,10 +197,45 @@ public class ListenerContainerFactoryConfigurer {
 		MessageListener<?, ?> listener = checkAndCast(container.getContainerProperties()
 				.getMessageListener(), MessageListener.class);
 
-		container.setupMessageListener(new KafkaBackoffAwareMessageListenerAdapter<>(listener,
-				this.kafkaConsumerBackoffManager, container.getListenerId(), this.clock)); // NOSONAR
+		KafkaBackoffAwareMessageListenerAdapter<?, ?> adapter = new KafkaBackoffAwareMessageListenerAdapter<>(listener,
+				this.kafkaConsumerBackoffManager, container.getListenerId(), this.clock); // NOSONAR
+		adapter.setMaxConfiguredBackOff(maxConfiguredBackOff(container));
+		container.setupMessageListener(adapter);
 
 		this.containerCustomizer.accept(container);
+	}
+
+	private Duration maxConfiguredBackOff(ConcurrentMessageListenerContainer<?, ?> container) {
+		Set<String> topics = new LinkedHashSet<>();
+		String[] topicNames = container.getContainerProperties().getTopics();
+		if (topicNames != null) {
+			topics.addAll(Arrays.asList(topicNames));
+		}
+		TopicPartitionOffset[] topicPartitions = container.getContainerProperties().getTopicPartitions();
+		if (topicPartitions != null) {
+			for (TopicPartitionOffset topicPartition : topicPartitions) {
+				topics.add(topicPartition.getTopic());
+			}
+		}
+		String mainListenerId = resolveMainListenerId(container);
+		DestinationTopicResolver resolver = this.deadLetterPublishingRecovererFactory.getDestinationTopicResolver();
+		long maxDelay = 0;
+		for (String topic : topics) {
+			try {
+				maxDelay = Math.max(maxDelay, resolver.getDestinationTopicByName(mainListenerId, topic)
+						.getDestinationDelay());
+			}
+			catch (RuntimeException ex) {
+				LOGGER.debug(ex, () -> "No back off configured for topic " + topic + " of listener "
+						+ mainListenerId + "; keeping the default limit");
+			}
+		}
+		return Duration.ofMillis(maxDelay);
+	}
+
+	private static String resolveMainListenerId(ConcurrentMessageListenerContainer<?, ?> container) {
+		String mainListenerId = container.getMainListenerId();
+		return mainListenerId != null ? mainListenerId : container.getListenerId();
 	}
 
 	@SuppressWarnings("unchecked")
@@ -221,10 +264,7 @@ public class ListenerContainerFactoryConfigurer {
 		private ConcurrentMessageListenerContainer<?, ?> decorate(
 				ConcurrentMessageListenerContainer<?, ?> listenerContainer) {
 
-			String mainListenerId = listenerContainer.getMainListenerId();
-			if (mainListenerId == null) {
-				mainListenerId = listenerContainer.getListenerId();
-			}
+			String mainListenerId = resolveMainListenerId(listenerContainer);
 			CommonErrorHandler errorHandler = createErrorHandler(
 					ListenerContainerFactoryConfigurer.this.deadLetterPublishingRecovererFactory
 							.create(mainListenerId));
