@@ -40,6 +40,7 @@ import org.springframework.util.backoff.BackOff;
  * @author Wang Zhiyang
  * @author Artem Bilan
  * @author Leos Bitto
+ * @author João Guilherme Andrade Santos Jacinto
  * @since 2.8
  *
  */
@@ -123,6 +124,29 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 	protected void notRetryable(Stream<Class<? extends Exception>> notRetryable) {
 		if (this.fallbackBatchHandler instanceof ExceptionClassifier handler) {
 			notRetryable.forEach(handler::addNotRetryableExceptions);
+		}
+	}
+
+	@Override
+	void retryable(Stream<Class<? extends Exception>> retryable) {
+		if (this.fallbackBatchHandler instanceof ExceptionClassifier handler) {
+			retryable.forEach(handler::addRetryableExceptions);
+		}
+	}
+
+	@Override
+	public void defaultFalse() {
+		super.defaultFalse();
+		if (this.fallbackBatchHandler instanceof ExceptionClassifier handler) {
+			handler.defaultFalse();
+		}
+	}
+
+	@Override
+	public void defaultFalse(boolean retainStandardFatal) {
+		super.defaultFalse(retainStandardFatal);
+		if (this.fallbackBatchHandler instanceof ExceptionClassifier handler) {
+			handler.defaultFalse(retainStandardFatal);
 		}
 	}
 
