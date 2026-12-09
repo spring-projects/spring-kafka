@@ -7,6 +7,7 @@ package org.springframework.kafka.listener;
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.kafka.config.KafkaListenerEndpoint;
 import org.springframework.kafka.config.ShareKafkaListenerContainerFactory;
 import org.springframework.kafka.core.ShareConsumerFactory;
 import org.springframework.kafka.event.ConsumerFailedToStartEvent;
@@ -50,6 +52,7 @@ import static org.mockito.Mockito.verify;
  * @author Kumar Gaurav
  * @author Burak Kalayci
  * @author Minju Kim
+ * @author Tanishq Choudhary
  *
  * @since 4.0
  */
@@ -216,6 +219,21 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 		assertThat(container.getApplicationEventPublisher()).isSameAs(publisher);
 		assertThat(container.isAutoStartup()).isFalse();
 		assertThat(container.getPhase()).isEqualTo(42);
+	}
+
+	@Test
+	void factoryShouldKeepTheContainerDefaultPhaseWhenNoPhaseIsSet() {
+		ShareKafkaListenerContainerFactory<String, String> factory =
+				new ShareKafkaListenerContainerFactory<>(shareConsumerFactory);
+
+		KafkaListenerEndpoint endpoint = mock(KafkaListenerEndpoint.class);
+		given(endpoint.getTopics()).willReturn(List.of("test-topic"));
+		given(endpoint.getConcurrency()).willReturn(null);
+
+		assertThat(factory.createListenerContainer(endpoint).getPhase())
+				.isEqualTo(AbstractShareKafkaMessageListenerContainer.DEFAULT_PHASE);
+		assertThat(factory.createContainer("test-topic").getPhase())
+				.isEqualTo(AbstractShareKafkaMessageListenerContainer.DEFAULT_PHASE);
 	}
 
 	@Test

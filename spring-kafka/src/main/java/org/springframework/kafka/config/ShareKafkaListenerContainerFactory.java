@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.internals.ShareAcknowledgementMode;
+import org.jspecify.annotations.Nullable;
 
 import org.springframework.beans.BeanUtils;
 import org.springframework.context.ApplicationContext;
@@ -41,6 +42,7 @@ import org.springframework.util.Assert;
  *
  * @author Soby Chacko
  * @author Kumar Gaurav
+ * @author Tanishq Choudhary
  *
  * @since 4.0
  */
@@ -54,7 +56,7 @@ public class ShareKafkaListenerContainerFactory<K, V>
 
 	private boolean autoStartup = true;
 
-	private int phase = 0;
+	private @Nullable Integer phase;
 
 	private int concurrency = 1;
 
@@ -87,6 +89,7 @@ public class ShareKafkaListenerContainerFactory<K, V>
 
 	/**
 	 * Set the phase in which containers created by this factory should start and stop.
+	 * If not set, the container's default phase is used.
 	 * @param phase the phase
 	 */
 	public void setPhase(int phase) {
@@ -173,11 +176,11 @@ public class ShareKafkaListenerContainerFactory<K, V>
 		}
 
 		instance.setAutoStartup(effectiveAutoStartup);
-		instance.setPhase(this.phase);
 		instance.setApplicationContext(this.applicationContext);
 		instance.setApplicationEventPublisher(this.applicationEventPublisher);
 
 		JavaUtils.INSTANCE
+				.acceptIfNotNull(this.phase, instance::setPhase)
 				.acceptIfNotNull(endpoint.getGroupId(), properties::setGroupId)
 				.acceptIfNotNull(endpoint.getClientIdPrefix(), properties::setClientId);
 	}
