@@ -38,11 +38,11 @@ void seek(String topic, int partition, Function<Long, Long> offsetComputeFunctio
 
 void seekToBeginning(String topic, int partition);
 
-void seekToBeginning(Collection<TopicPartitions> partitions);
+void seekToBeginning(Collection<TopicPartition> partitions);
 
 void seekToEnd(String topic, int partition);
 
-void seekToEnd(Collection<TopicPartitions> partitions);
+void seekToEnd(Collection<TopicPartition> partitions);
 
 void seekRelative(String topic, int partition, long offset, boolean toCurrent);
 
