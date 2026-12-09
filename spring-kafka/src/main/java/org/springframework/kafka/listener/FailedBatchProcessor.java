@@ -139,7 +139,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 	}
 
 	@Override
-	protected void retryable(Stream<Class<? extends Exception>> retryable) {
+	void retryable(Stream<Class<? extends Exception>> retryable) {
 		if (this.fallbackBatchHandler instanceof ExceptionClassifier handler) {
 			retryable.forEach(handler::addRetryableExceptions);
 		}

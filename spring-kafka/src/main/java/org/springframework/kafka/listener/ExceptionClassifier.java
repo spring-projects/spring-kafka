@@ -169,12 +169,11 @@ public abstract class ExceptionClassifier extends KafkaExceptionLogLevelAware {
 	}
 
 	/**
-	 * Subclasses can override this to receive notification of configuration of
-	 * retryable exceptions.
+	 * Called when retryable exceptions are added; {@link FailedBatchProcessor} overrides
+	 * this to apply them to its fallback batch handler.
 	 * @param retryable the retryable exceptions.
-	 * @since 4.2.1
 	 */
-	protected void retryable(Stream<Class<? extends Exception>> retryable) {
+	void retryable(Stream<Class<? extends Exception>> retryable) {
 	}
 
 	@SafeVarargs
