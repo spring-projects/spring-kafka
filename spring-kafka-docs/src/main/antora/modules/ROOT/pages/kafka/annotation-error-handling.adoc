@@ -571,6 +571,9 @@ If/when retries are exhausted, the `ConsumerRecordRecoverer` is called for each 
 If the recoverer throws an exception, or the thread is interrupted during its sleep, the batch of records will be redelivered on the next poll.
 Before exiting, regardless of the outcome, the consumer is resumed.
 
+The exception classification configured on the `DefaultErrorHandler` (`addNotRetryableExceptions()`, `addRetryableExceptions()`, `setClassifications()`, `removeClassification()` and `defaultFalse()`) also applies to this fallback.
+Previously, `addRetryableExceptions()` and `defaultFalse()` were not applied to it; for example, after calling `defaultFalse()`, the complete batch was still retried for any exception.
+
 IMPORTANT: This mechanism cannot be used with transactions.
 
 While waiting for a `BackOff` interval, the error handler will loop with a short sleep until the desired delay is reached, while checking to see if the container has been stopped, allowing the sleep to exit soon after the `stop()` rather than causing a delay.
