@@ -579,11 +579,18 @@ public class ShareKafkaMessageListenerContainer<K, V>
 							+ "decision will be ignored in ShareAckMode.IMPLICIT — all records are always "
 							+ "ACCEPTed by the broker regardless of processing outcome.");
 				}
-				this.consumer = consumerProperties.isEmpty()
-						? ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
-								groupId, consumerClientId)
-						: ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
-								groupId, consumerClientId, consumerProperties);
+				Object configured = ShareKafkaMessageListenerContainer.this.shareConsumerFactory
+						.getConfigurationProperties()
+						.get(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG);
+				if (configured != null && ShareAcknowledgementMode.EXPLICIT.name().equalsIgnoreCase(configured.toString())) {
+					this.logger.warn("Factory configuration has share.acknowledgement.mode=explicit "
+							+ "but ShareAckMode.IMPLICIT is active; the container will "
+							+ "override it with implicit mode.");
+				}
+				consumerProperties.put(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG,
+						ShareAcknowledgementMode.IMPLICIT.name());
+				this.consumer = ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
+						groupId, consumerClientId, consumerProperties);
 			}
 			else {
 				// EXPLICIT and MANUAL both use Kafka client explicit mode so the container
