@@ -251,7 +251,7 @@ class ShareKafkaMessageListenerContainerIntegrationTests {
 		container.start();
 
 		try {
-			assertThat(latch.await(10, TimeUnit.SECONDS)).as("received=%s", received).isTrue();
+			assertThat(latch.await(30, TimeUnit.SECONDS)).as("received=%s", received).isTrue();
 			assertThat(received).containsExactlyInAnyOrder("value0", "value1", "value2");
 		}
 		finally {

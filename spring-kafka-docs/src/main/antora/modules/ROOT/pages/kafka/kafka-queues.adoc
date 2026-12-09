@@ -150,7 +150,7 @@ Share containers support a subset of the container properties available for regu
 * `kafkaConsumerProperties`: Additional consumer properties
 
 Consumer properties set with `kafkaConsumerProperties` or the `@KafkaListener` `properties` attribute override the share consumer factory's configuration.
-In `EXPLICIT` and `MANUAL` modes, the container always sets `share.acknowledgement.mode` to `explicit`.
+The container always sets `share.acknowledgement.mode` to match the `shareAckMode`: `explicit` in `EXPLICIT` and `MANUAL` modes, and `implicit` in `IMPLICIT` mode.
 Previously, these properties were ignored for share consumers.
 
 [IMPORTANT]
