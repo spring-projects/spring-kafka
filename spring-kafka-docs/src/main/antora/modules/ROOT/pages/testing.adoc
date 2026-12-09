@@ -321,7 +321,7 @@ You can use the `@EmbeddedKafka` annotation with JUnit Jupiter.
 == `@EmbeddedKafka` Annotation with JUnit Jupiter
 
 Starting with version 2.3, there are two ways to use the `@EmbeddedKafka` annotation with JUnit Jupiter.
-When used with the `@SpringJunitConfig` annotation, the embedded broker is added to the test application context.
+When used with the `@SpringJUnitConfig` annotation, the embedded broker is added to the test application context.
 You can auto wire the broker into your test, at the class or method level, to get the broker address list.
 
 When *not* using the spring test context, the `EmbeddedKafkaCondition` creates a broker; the condition includes a parameter resolver so you can access the broker in your test method.
@@ -341,7 +341,7 @@ public class EmbeddedKafkaConditionTests {
 ----
 
 A standalone broker (outside the Spring's TestContext) will be created unless a class annotated `@EmbeddedKafka` is also annotated (or meta-annotated) with `ExtendWith(SpringExtension.class)`.
-`@SpringJunitConfig` and `@SpringBootTest` are so meta-annotated and the context-based broker will be used when either of those annotations are also present.
+`@SpringJUnitConfig` and `@SpringBootTest` are so meta-annotated and the context-based broker will be used when either of those annotations are also present.
 
 IMPORTANT: When there is a Spring test application context available, the topics and broker properties can contain property placeholders, which will be resolved as long as the property is defined somewhere.
 If there is no Spring context available, these placeholders won't be resolved.
@@ -377,7 +377,7 @@ They include:
 * xref:testing.adoc#kafka-testing-embeddedkafka-annotation[`@EmbeddedKafka` Annotation or `EmbeddedKafkaBroker` Bean]
 
 [[embedded-broker-with-springjunitconfig-annotations]]
-== `@EmbeddedKafka` with `@SpringJunitConfig`
+== `@EmbeddedKafka` with `@SpringJUnitConfig`
 
 When using `@EmbeddedKafka` with `@SpringJUnitConfig`, it is recommended to use `@DirtiesContext` on the test class.
 This is to prevent potential race conditions occurring during the JVM shutdown after running multiple tests in a test suite.
