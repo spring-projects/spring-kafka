@@ -44,6 +44,7 @@ import org.springframework.util.Assert;
  * @author Kumar Gaurav
  * @author Sudhanshu Ratna Thakur
  * @author João Guilherme Andrade Santos Jacinto
+ * @author Tanishq Choudhary
  *
  * @since 4.0
  */
@@ -57,7 +58,7 @@ public class ShareKafkaListenerContainerFactory<K, V>
 
 	private boolean autoStartup = true;
 
-	private int phase = 0;
+	private @Nullable Integer phase;
 
 	private int concurrency = 1;
 
@@ -94,6 +95,7 @@ public class ShareKafkaListenerContainerFactory<K, V>
 
 	/**
 	 * Set the phase in which containers created by this factory should start and stop.
+	 * If not set, the container's default phase is used.
 	 * @param phase the phase
 	 */
 	public void setPhase(int phase) {
@@ -195,11 +197,11 @@ public class ShareKafkaListenerContainerFactory<K, V>
 		}
 
 		instance.setAutoStartup(effectiveAutoStartup);
-		instance.setPhase(this.phase);
 		instance.setApplicationContext(this.applicationContext);
 		instance.setApplicationEventPublisher(this.applicationEventPublisher);
 
 		JavaUtils.INSTANCE
+				.acceptIfNotNull(this.phase, instance::setPhase)
 				.acceptIfNotNull(this.recordRecoverer, instance::setShareConsumerRecordRecoverer)
 				.acceptIfNotNull(endpoint.getGroupId(), properties::setGroupId)
 				.acceptIfNotNull(endpoint.getClientIdPrefix(), properties::setClientId)
