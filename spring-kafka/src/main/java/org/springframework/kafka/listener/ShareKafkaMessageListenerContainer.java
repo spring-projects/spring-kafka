@@ -28,8 +28,10 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.ShareConsumer;
 import org.apache.kafka.clients.consumer.internals.ShareAcknowledgementMode;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.Metric;
 import org.apache.kafka.common.MetricName;
+import org.apache.kafka.common.TopicIdPartition;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.CorruptRecordException;
 import org.apache.kafka.common.errors.RecordDeserializationException;
@@ -76,7 +78,7 @@ import org.springframework.util.StringUtils;
  * <li>Poll-level acknowledgment constraints in {@link ContainerProperties.ShareAckMode#MANUAL} mode</li>
  * <li>Integration with Spring's {@code @KafkaListener} annotation</li>
  * <li>Configurable concurrency for increased throughput</li>
- * <li>Sync or async commit modes with optional {@link AcknowledgementCommitCallback} for async commit visibility</li>
+ * <li>Sync or async commit modes with optional {@link AcknowledgementCommitCallback} for commit failure visibility</li>
  * </ul>
  * <p>
  * <strong>Acknowledgment Modes:</strong>
@@ -100,6 +102,7 @@ import org.springframework.util.StringUtils;
  * @author OhKyu Chan
  * @author Jiyeon Kim
  * @author Minju Kim
+ * @author Karan Kumar Ratra
  *
  * @since 4.0
  *
@@ -402,6 +405,10 @@ public class ShareKafkaMessageListenerContainer<K, V>
 
 		private final boolean syncShareCommits;
 
+		// True when sync commits have no user callback, so per-partition failures must be logged here.
+		// commitSync() returns those failures instead of throwing. A user callback already receives them.
+		private final boolean reportSyncCommitFailures;
+
 		private final long ackTimeoutMs;
 
 		ShareListenerConsumer(GenericMessageListener<?> listener, String consumerClientId) {
@@ -443,13 +450,16 @@ public class ShareKafkaMessageListenerContainer<K, V>
 						Map.of(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG, ShareAcknowledgementMode.EXPLICIT.name()));
 			}
 
-			// Register acknowledgement commit callback
+			// Register acknowledgement commit callback.
+			// Sync commitSync() reports per-partition failures in its return value, not via a callback
+			// and not by throwing. Log those when the user has no callback. Async commits have no
+			// return value, so the default callback logs them instead.
 			AcknowledgementCommitCallback callback = containerProperties.getAcknowledgementCommitCallback();
+			this.reportSyncCommitFailures = this.syncShareCommits && callback == null;
 			if (callback != null) {
 				this.consumer.setAcknowledgementCommitCallback(callback);
 			}
 			else if (!this.syncShareCommits) {
-				// Default callback for async mode: log failures
 				this.consumer.setAcknowledgementCommitCallback((offsets, exception) -> {
 					if (exception != null) {
 						this.logger.error(exception, () -> "Async acknowledgement commit failed for offsets: " + offsets);
@@ -705,7 +715,7 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		private void commitAcknowledgments() {
 			try {
 				if (this.syncShareCommits) {
-					this.consumer.commitSync();
+					logSyncAcknowledgementFailures(this.consumer.commitSync());
 				}
 				else {
 					this.consumer.commitAsync();
@@ -714,6 +724,14 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			catch (Exception e) {
 				this.logger.error(e, "Failed to commit acknowledgments");
 			}
+		}
+
+		private void logSyncAcknowledgementFailures(Map<TopicIdPartition, Optional<KafkaException>> result) {
+			if (!this.reportSyncCommitFailures) {
+				return;
+			}
+			result.forEach((partition, error) -> error.ifPresent(ex -> this.logger.error(ex,
+					() -> "Sync acknowledgement commit failed for partition: " + partition)));
 		}
 
 		void onRecordAcknowledged(ConsumerRecord<K, V> record) {

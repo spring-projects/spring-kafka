@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import org.apache.kafka.clients.consumer.AcknowledgeType;
@@ -26,16 +27,23 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.ShareConsumer;
+import org.apache.kafka.common.KafkaException;
+import org.apache.kafka.common.TopicIdPartition;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.Uuid;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.log.LogAccessor;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.kafka.config.KafkaListenerEndpoint;
 import org.springframework.kafka.config.ShareKafkaListenerContainerFactory;
@@ -65,6 +73,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -81,6 +90,7 @@ import static org.mockito.Mockito.verify;
  * @author Jiyeon Kim
  * @author Minju Kim
  * @author Tanishq Choudhary
+ * @author Karan Kumar Ratra
  *
  * @since 4.0
  */
@@ -500,6 +510,117 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 		verify(mockConsumer).commitAsync();
 		verify(mockConsumer, never()).commitSync();
+	}
+
+	@Test
+	void shouldLogSyncCommitPartitionFailureWhenNoCallbackConfigured() throws Exception {
+		ShareConsumerFactory<String, String> mockFactory = mock();
+		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
+
+		ShareConsumer<String, String> mockConsumer = mock();
+		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+
+		TopicIdPartition failed = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 0));
+		TopicIdPartition succeeded = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 1));
+		KafkaException failure = new KafkaException("invalid record state");
+		given(mockConsumer.commitSync()).willReturn(Map.of(
+				failed, Optional.of(failure),
+				succeeded, Optional.empty()));
+
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
+		ConsumerRecords<String, String> records = new ConsumerRecords<>(
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+		CountDownLatch loggerReady = new CountDownLatch(1);
+		stubOneBatchThenEmpty(mockConsumer, records, loggerReady);
+
+		CountDownLatch latch = new CountDownLatch(1);
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener((MessageListener<String, String>) rec -> latch.countDown());
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(mockFactory, containerProperties);
+		container.setBeanName("syncCommitFailureContainer");
+		container.start();
+
+		LogAccessor logAccessor = spyConsumerLogger(container);
+		loggerReady.countDown();
+
+		assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+		container.stop();
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Supplier<CharSequence>> messageCaptor = ArgumentCaptor.forClass(Supplier.class);
+		verify(logAccessor).error(eq(failure), messageCaptor.capture());
+		String message = messageCaptor.getValue().get().toString();
+		assertThat(message).contains("Sync acknowledgement commit failed for partition");
+		assertThat(message).contains(failed.toString());
+		assertThat(message).doesNotContain(succeeded.toString());
+		verify(mockConsumer, never()).setAcknowledgementCommitCallback(any());
+	}
+
+	@Test
+	void shouldNotLogSyncCommitPartitionFailureWhenCallbackConfigured() throws Exception {
+		ShareConsumerFactory<String, String> mockFactory = mock();
+		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
+
+		ShareConsumer<String, String> mockConsumer = mock();
+		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+
+		TopicIdPartition failed = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 0));
+		given(mockConsumer.commitSync())
+				.willReturn(Map.of(failed, Optional.of(new KafkaException("invalid record state"))));
+
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
+		ConsumerRecords<String, String> records = new ConsumerRecords<>(
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+		CountDownLatch loggerReady = new CountDownLatch(1);
+		stubOneBatchThenEmpty(mockConsumer, records, loggerReady);
+
+		CountDownLatch latch = new CountDownLatch(1);
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setAcknowledgementCommitCallback((offsets, exception) -> {
+			// The client delivers this failure. The container must not log it again.
+		});
+		containerProperties.setMessageListener((MessageListener<String, String>) rec -> latch.countDown());
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(mockFactory, containerProperties);
+		container.setBeanName("syncCommitCallbackContainer");
+		container.start();
+
+		LogAccessor logAccessor = spyConsumerLogger(container);
+		loggerReady.countDown();
+
+		assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+		container.stop();
+
+		verify(logAccessor, never()).error(any(Throwable.class),
+				ArgumentMatchers.<Supplier<CharSequence>>any());
+		verify(mockConsumer).setAcknowledgementCommitCallback(any());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static void stubOneBatchThenEmpty(ShareConsumer<String, String> mockConsumer,
+			ConsumerRecords<String, String> records, CountDownLatch loggerReady) {
+
+		AtomicBoolean firstPoll = new AtomicBoolean(true);
+		given(mockConsumer.poll(any())).willAnswer(invocation -> {
+			if (firstPoll.compareAndSet(true, false)) {
+				assertThat(loggerReady.await(10, TimeUnit.SECONDS)).isTrue();
+				return records;
+			}
+			Thread.sleep(50);
+			return ConsumerRecords.empty();
+		});
+	}
+
+	private static LogAccessor spyConsumerLogger(ShareKafkaMessageListenerContainer<?, ?> container) {
+		await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+				assertThat(KafkaTestUtils.getPropertyValue(container, "consumers[0]")).isNotNull());
+		LogAccessor logAccessor = spy(KafkaTestUtils.getPropertyValue(container, "consumers[0].logger",
+				LogAccessor.class));
+		new DirectFieldAccessor(container).setPropertyValue("consumers[0].logger", logAccessor);
+		return logAccessor;
 	}
 
 	@Test
