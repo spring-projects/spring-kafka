@@ -599,12 +599,11 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	void shouldLogSyncCommitPartitionFailureWhenNoCallbackConfigured() throws Exception {
-		ShareConsumerFactory<String, String> mockFactory = mock(ShareConsumerFactory.class);
+		ShareConsumerFactory<String, String> mockFactory = mock();
 		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
 
-		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		ShareConsumer<String, String> mockConsumer = mock();
 		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
 
 		TopicIdPartition failed = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 0));
@@ -646,12 +645,11 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	void shouldNotLogSyncCommitPartitionFailureWhenCallbackConfigured() throws Exception {
-		ShareConsumerFactory<String, String> mockFactory = mock(ShareConsumerFactory.class);
+		ShareConsumerFactory<String, String> mockFactory = mock();
 		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
 
-		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		ShareConsumer<String, String> mockConsumer = mock();
 		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
 
 		TopicIdPartition failed = new TopicIdPartition(Uuid.randomUuid(), new TopicPartition("test-topic", 0));

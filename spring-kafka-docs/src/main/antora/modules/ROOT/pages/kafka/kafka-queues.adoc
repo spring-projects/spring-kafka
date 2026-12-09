@@ -819,6 +819,7 @@ It returns those failures in a map.
 With no `AcknowledgementCommitCallback`, the container logs each failed partition at error level.
 A configured callback receives the failures instead, for both sync and async commits, and the container does not log them again.
 Async commits with no callback log failures through a default callback.
+Previously, the container did not log these sync failures.
 
 [source,java]
 ----

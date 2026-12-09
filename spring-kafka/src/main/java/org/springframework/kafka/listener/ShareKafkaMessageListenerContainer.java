@@ -1274,10 +1274,8 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			}
 		}
 
-		private void logSyncAcknowledgementFailures(
-				@Nullable Map<TopicIdPartition, Optional<KafkaException>> result) {
-
-			if (!this.reportSyncCommitFailures || result == null) {
+		private void logSyncAcknowledgementFailures(Map<TopicIdPartition, Optional<KafkaException>> result) {
+			if (!this.reportSyncCommitFailures) {
 				return;
 			}
 			result.forEach((partition, error) -> error.ifPresent(ex -> this.logger.error(ex,
