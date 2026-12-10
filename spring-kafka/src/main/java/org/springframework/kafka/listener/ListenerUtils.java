@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.jspecify.annotations.Nullable;
 
@@ -213,4 +214,42 @@ public final class ListenerUtils {
 		}
 		return new OffsetAndMetadata(result.offset(), leaderEpoch, result.metadata());
 	}
+
+	/**
+	 * Attach the record that an indexed {@link BatchListenerFailedException} refers to,
+	 * when the batch delivered to the listener differs from the poll result.
+	 * <p>This method is for framework use, such as by listener adapters that filter the
+	 * batch. It is not intended to be called by user code and may change or be removed in
+	 * a future minor release.
+	 * @param failure the listener failure.
+	 * @param deliveredBatch the records delivered to the listener, in delivery order.
+	 * @return the failure with the batch record context, when applicable.
+	 * @since 4.0.10
+	 */
+	public static RuntimeException attachBatchFailureContext(RuntimeException failure,
+			Iterable<? extends ConsumerRecord<?, ?>> deliveredBatch) {
+
+		var batchFailure = FailedBatchProcessor.getBatchListenerFailedException(failure);
+		if (batchFailure == null || batchFailure.getRecord() != null) {
+			return failure;
+		}
+		var listenerFailure = failure instanceof ListenerExecutionFailedException decorated
+				? decorated : new ListenerExecutionFailedException("Listener failed", failure);
+		if (listenerFailure.getBatchFailureContext() != null) {
+			// A filtering adapter closer to the listener has already resolved this index.
+			return failure;
+		}
+		int index = batchFailure.getIndex();
+		if (index >= 0) {
+			for (ConsumerRecord<?, ?> record : deliveredBatch) {
+				if (index-- == 0) {
+					return listenerFailure.withBatchFailureContext(
+							new ListenerExecutionFailedException.BatchFailureContext(record));
+				}
+			}
+		}
+		// The index is invalid for the delivered batch, even if it exists in the poll result.
+		return listenerFailure.withBatchFailureContext(new ListenerExecutionFailedException.BatchFailureContext(null));
+	}
+
 }
