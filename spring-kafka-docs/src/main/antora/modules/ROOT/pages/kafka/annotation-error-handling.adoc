@@ -344,6 +344,9 @@ public void listen(List<Order> orders) {
 }
 ----
 
+The index refers to the list the listener received, after any `RecordFilterStrategy` or `BatchInterceptor` has removed records from the batch.
+Previously, the index was applied to the records returned by the poll, so the wrong record could be recovered when earlier records had been removed.
+
 [[batch-listener-dlt-config]]
 === Configuring Dead Letter Topics for Batch Listeners
 

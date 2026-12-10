@@ -194,7 +194,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 		else {
 			getRetryListeners().forEach(listener -> listener.failedDelivery(data, thrownException, 1));
 			ConsumerRecord<?, ?> record = batchListenerFailedException.getRecord();
-			int index = record != null ? findIndex(data, record) : batchListenerFailedException.getIndex();
+			int index = findFailedIndex(thrownException, data, batchListenerFailedException);
 			if (index < 0 || index >= data.count()) {
 				this.logger.warn(batchListenerFailedException, () -> {
 					if (record != null) {
@@ -219,6 +219,22 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 			MessageListenerContainer container, Runnable invokeListener) {
 
 		this.fallbackBatchHandler.handleBatch(thrownException, data, consumer, container, invokeListener);
+	}
+
+	private int findFailedIndex(Exception thrownException, ConsumerRecords<?, ?> polled,
+			BatchListenerFailedException failed) {
+
+		var record = failed.getRecord();
+		if (record != null) {
+			return findIndex(polled, record);
+		}
+		if (thrownException instanceof ListenerExecutionFailedException listenerFailure) {
+			var context = listenerFailure.getBatchFailureContext();
+			if (context != null) {
+				return findIndex(polled, context.record());
+			}
+		}
+		return failed.getIndex();
 	}
 
 	private int findIndex(ConsumerRecords<?, ?> data, @Nullable ConsumerRecord<?, ?> record) {
@@ -325,7 +341,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 	}
 
 	@Nullable
-	private static BatchListenerFailedException getBatchListenerFailedException(@Nullable Throwable throwableArg) {
+	static BatchListenerFailedException getBatchListenerFailedException(@Nullable Throwable throwableArg) {
 		if (throwableArg == null || throwableArg instanceof BatchListenerFailedException) {
 			return (BatchListenerFailedException) throwableArg;
 		}

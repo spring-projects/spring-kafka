@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.kafka.listener.BatchAcknowledgingConsumerAwareMessageListener;
 import org.springframework.kafka.listener.BatchMessageListener;
 import org.springframework.kafka.listener.ListenerType;
+import org.springframework.kafka.listener.ListenerUtils;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.util.Assert;
 
@@ -70,6 +71,7 @@ public class FilteringBatchMessageListenerAdapter<K, V>
 			@Nullable Consumer<?, ?> consumer) {
 
 		final RecordFilterStrategy<K, V> recordFilterStrategy = getRecordFilterStrategy();
+		final int originalSize = records.size();
 		final List<ConsumerRecord<K, V>> consumerRecords = recordFilterStrategy.filterBatch(records);
 		Assert.state(consumerRecords != null, "filter returned null from filterBatch");
 
@@ -80,7 +82,15 @@ public class FilteringBatchMessageListenerAdapter<K, V>
 		}
 		else if (!consumerRecords.isEmpty() || this.consumerAware
 			|| (!this.ackDiscarded && this.delegateType.equals(ListenerType.ACKNOWLEDGING))) {
-			invokeDelegate(consumerRecords, acknowledgment, consumer);
+			try {
+				invokeDelegate(consumerRecords, acknowledgment, consumer);
+			}
+			catch (RuntimeException ex) {
+				if (consumerRecords != records || consumerRecords.size() != originalSize) {
+					throw ListenerUtils.attachBatchFailureContext(ex, consumerRecords);
+				}
+				throw ex;
+			}
 		}
 		else {
 			if (this.ackDiscarded && acknowledgment != null) {

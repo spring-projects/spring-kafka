@@ -2576,6 +2576,9 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				this.batchFailed = true;
 				failureTimer(sample, null, e);
 				batchInterceptAfter(records, e);
+				if (records != recordsArg) {
+					throw ListenerUtils.attachBatchFailureContext(e, records);
+				}
 				throw e;
 			}
 		}
@@ -3162,10 +3165,11 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		private RuntimeException decorateException(Exception ex) {
 			Exception toHandle = ex;
-			if (toHandle instanceof ListenerExecutionFailedException) {
+			if (toHandle instanceof ListenerExecutionFailedException listenerFailure) {
 				String message = toHandle.getMessage() == null ? "Error occurred" : toHandle.getMessage();
 				toHandle = new ListenerExecutionFailedException(message, this.consumerGroupId,
-						toHandle.getCause()); // NOSONAR restored below
+						toHandle.getCause(), // NOSONAR restored below
+						listenerFailure.getBatchFailureContext());
 				fixStackTrace(ex, toHandle);
 			}
 			else {
