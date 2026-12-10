@@ -218,6 +218,7 @@ public final class ListenerUtils {
 	/**
 	 * Attach the record that an indexed {@link BatchListenerFailedException} refers to,
 	 * when the batch delivered to the listener differs from the poll result.
+	 * Intended for framework use, such as by listener adapters that filter the batch.
 	 * @param failure the listener failure.
 	 * @param deliveredBatch the records delivered to the listener, in delivery order.
 	 * @return the failure with the batch record context, when applicable.
