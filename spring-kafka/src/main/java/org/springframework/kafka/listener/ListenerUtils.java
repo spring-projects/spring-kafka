@@ -218,11 +218,13 @@ public final class ListenerUtils {
 	/**
 	 * Attach the record that an indexed {@link BatchListenerFailedException} refers to,
 	 * when the batch delivered to the listener differs from the poll result.
-	 * Intended for framework use, such as by listener adapters that filter the batch.
+	 * <p>This method is for framework use, such as by listener adapters that filter the
+	 * batch. It is not intended to be called by user code and may change or be removed in
+	 * a future minor release.
 	 * @param failure the listener failure.
 	 * @param deliveredBatch the records delivered to the listener, in delivery order.
 	 * @return the failure with the batch record context, when applicable.
-	 * @since 4.2.1
+	 * @since 4.0.10
 	 */
 	public static RuntimeException attachBatchFailureContext(RuntimeException failure,
 			Iterable<? extends ConsumerRecord<?, ?>> deliveredBatch) {

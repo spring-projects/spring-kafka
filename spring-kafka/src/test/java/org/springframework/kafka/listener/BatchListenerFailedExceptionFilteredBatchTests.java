@@ -68,7 +68,7 @@ import static org.mockito.Mockito.verify;
  * @author Minsu Kim
  * @author Soby Chacko
  *
- * @since 4.2.1
+ * @since 4.0.10
  */
 @EmbeddedKafka(partitions = 1,
 		brokerProperties = { "transaction.state.log.replication.factor=1", "transaction.state.log.min.isr=1" })
