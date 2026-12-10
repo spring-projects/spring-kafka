@@ -10,7 +10,6 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.time.Duration;
-import java.util.AbstractMap.SimpleEntry;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -334,7 +333,6 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
 		HashSet<String> set = new HashSet<>(Arrays.asList(topicsToAdd));
 		createKafkaTopics(set);
-		this.topics.addAll(set);
 	}
 
 	/**
@@ -346,15 +344,19 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	@Override
 	public void addTopics(NewTopic... topicsToAdd) {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
-		for (NewTopic topic : topicsToAdd) {
-			Assert.isTrue(this.topics.add(topic.name()), () -> "topic already exists: " + topic);
-			Assert.isTrue(topic.replicationFactor() <= this.count
-							&& (topic.replicasAssignments() == null
-							|| topic.replicasAssignments().size() <= this.count),
-					() -> "Embedded kafka does not support the requested replication factor: " + topic);
-		}
+		checkTopics(topicsToAdd);
 
 		doWithAdmin(admin -> createTopics(admin, Arrays.asList(topicsToAdd)));
+	}
+
+	private void checkTopics(NewTopic[] topicsToAdd) {
+		Set<String> names = new HashSet<>();
+		for (NewTopic topic : topicsToAdd) {
+			Assert.isTrue(!this.topics.contains(topic.name()) && names.add(topic.name()),
+					() -> "topic already exists: " + topic);
+			Assert.isTrue(topic.replicationFactor() <= this.count,
+					() -> "Embedded kafka does not support the requested replication factor: " + topic);
+		}
 	}
 
 	/**
@@ -378,6 +380,13 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		catch (Exception e) {
 			throw new KafkaException(e);
 		}
+		finally {
+			createTopics.values().forEach((topic, future) -> {
+				if (future.isDone() && !future.isCompletedExceptionally() && !future.isCancelled()) {
+					this.topics.add(topic);
+				}
+			});
+		}
 	}
 
 	/**
@@ -391,7 +400,6 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	public Map<String, Exception> addTopicsWithResults(String... topicsToAdd) {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
 		HashSet<String> set = new HashSet<>(Arrays.asList(topicsToAdd));
-		this.topics.addAll(set);
 		return createKafkaTopicsWithResults(set);
 	}
 
@@ -405,13 +413,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	@Override
 	public Map<String, Exception> addTopicsWithResults(NewTopic... topicsToAdd) {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
-		for (NewTopic topic : topicsToAdd) {
-			Assert.isTrue(this.topics.add(topic.name()), () -> "topic already exists: " + topic);
-			Assert.isTrue(topic.replicationFactor() <= this.count
-							&& (topic.replicasAssignments() == null
-							|| topic.replicasAssignments().size() <= this.count),
-					() -> "Embedded kafka does not support the requested replication factor: " + topic);
-		}
+		checkTopics(topicsToAdd);
 
 		return doWithAdminFunction(admin -> createTopicsWithResults(admin, Arrays.asList(topicsToAdd)));
 	}
@@ -435,21 +437,16 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	private Map<String, Exception> createTopicsWithResults(AdminClient admin, List<NewTopic> newTopics) {
 		CreateTopicsResult createTopics = admin.createTopics(newTopics);
 		Map<String, Exception> results = new HashMap<>();
-		createTopics.values()
-				.entrySet()
-				.stream()
-				.map(entry -> {
-					Exception result;
-					try {
-						entry.getValue().get(this.adminTimeout.getSeconds(), TimeUnit.SECONDS);
-						result = null;
-					}
-					catch (InterruptedException | ExecutionException | TimeoutException e) {
-						result = e;
-					}
-					return new SimpleEntry<>(entry.getKey(), result);
-				})
-				.forEach(entry -> results.put(entry.getKey(), entry.getValue()));
+		createTopics.values().forEach((topic, future) -> {
+			try {
+				future.get(this.adminTimeout.getSeconds(), TimeUnit.SECONDS);
+				this.topics.add(topic);
+				results.put(topic, null);
+			}
+			catch (InterruptedException | ExecutionException | TimeoutException ex) {
+				results.put(topic, ex);
+			}
+		});
 		return results;
 	}
 
