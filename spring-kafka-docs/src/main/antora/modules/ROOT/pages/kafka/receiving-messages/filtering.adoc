@@ -40,7 +40,7 @@ Here are some examples.
 
 [source,java]
 ----
-public class IgnoreEmptyBatchRecordFilterStrategy implements RecordFilterStrategy {
+public class IgnoreEmptyBatchRecordFilterStrategy implements RecordFilterStrategy<String, String> {
     ...
     @Override
     public List<ConsumerRecord<String, String>> filterBatch(
@@ -65,7 +65,7 @@ Thus `KafkaListener#listen(...)` never will be invoked at all.
 
 [source,java]
 ----
-public class NotIgnoreEmptyBatchRecordFilterStrategy implements RecordFilterStrategy {
+public class NotIgnoreEmptyBatchRecordFilterStrategy implements RecordFilterStrategy<String, String> {
     ...
     @Override
     public List<ConsumerRecord<String, String>> filterBatch(
