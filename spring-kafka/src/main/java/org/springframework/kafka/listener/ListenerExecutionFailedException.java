@@ -5,6 +5,7 @@
 
 package org.springframework.kafka.listener;
 
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.kafka.KafkaException;
@@ -18,6 +19,8 @@ import org.springframework.kafka.KafkaException;
 public class ListenerExecutionFailedException extends KafkaException {
 
 	private final @Nullable String groupId;
+
+	private final transient @Nullable BatchFailureContext batchFailureContext;
 
 	/**
 	 * Construct an instance with the provided properties.
@@ -44,8 +47,15 @@ public class ListenerExecutionFailedException extends KafkaException {
 	 * @since 2.2.4
 	 */
 	public ListenerExecutionFailedException(String message, @Nullable String groupId, @Nullable Throwable cause) {
+		this(message, groupId, cause, null);
+	}
+
+	ListenerExecutionFailedException(String message, @Nullable String groupId, @Nullable Throwable cause,
+			@Nullable BatchFailureContext batchFailureContext) {
+
 		super(message, cause);
 		this.groupId = groupId;
+		this.batchFailureContext = batchFailureContext;
 	}
 
 	/**
@@ -57,6 +67,26 @@ public class ListenerExecutionFailedException extends KafkaException {
 	@Nullable
 	public String getGroupId() {
 		return this.groupId;
+	}
+
+	@Nullable
+	BatchFailureContext getBatchFailureContext() {
+		return this.batchFailureContext;
+	}
+
+	ListenerExecutionFailedException withBatchFailureContext(BatchFailureContext context) {
+		String message = getMessage();
+		var failure = new ListenerExecutionFailedException(message == null ? "Listener failed" : message,
+				this.groupId, getCause(), context);
+		failure.setStackTrace(getStackTrace());
+		for (Throwable suppressed : getSuppressed()) {
+			failure.addSuppressed(suppressed);
+		}
+		return failure;
+	}
+
+	record BatchFailureContext(@Nullable ConsumerRecord<?, ?> record) {
+
 	}
 
 }
