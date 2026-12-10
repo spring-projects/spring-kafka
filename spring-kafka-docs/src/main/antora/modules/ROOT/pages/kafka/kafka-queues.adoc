@@ -604,7 +604,7 @@ public ShareKafkaListenerContainerFactory<String, String> implicitShareKafkaList
 
 [WARNING]
 ====
-In `IMPLICIT` mode the `ShareConsumerRecordRecoverer` is not consulted.
+In `IMPLICIT` mode the container calls the `ShareConsumerRecordRecoverer` for processing failures but ignores its acknowledgment decision.
 Processing errors are silently absorbed from the broker's perspective — all records are always ACCEPTed.
 Use this mode only when per-record delivery guarantees are not required.
 ====
