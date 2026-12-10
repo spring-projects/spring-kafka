@@ -395,13 +395,12 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 	}
 
 	@Test
-	@SuppressWarnings("unchecked")
 	void shouldPassImplicitOverrideToConsumerEvenWhenFactoryConfigIsExplicit() {
-		ShareConsumerFactory<String, String> conflictingFactory = mock(ShareConsumerFactory.class);
+		ShareConsumerFactory<String, String> conflictingFactory = mock();
 		given(conflictingFactory.getConfigurationProperties())
 				.willReturn(Map.of(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG, "explicit"));
 
-		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		ShareConsumer<String, String> mockConsumer = mock();
 		given(conflictingFactory.createShareConsumer(any(), any(), any()))
 				.willReturn(mockConsumer);
 		lenient().when(mockConsumer.poll(any())).thenReturn(null);

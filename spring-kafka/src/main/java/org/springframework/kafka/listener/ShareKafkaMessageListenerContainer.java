@@ -585,7 +585,8 @@ public class ShareKafkaMessageListenerContainer<K, V>
 				if (configured != null && ShareAcknowledgementMode.EXPLICIT.name().equalsIgnoreCase(configured.toString())) {
 					this.logger.warn("Factory configuration has share.acknowledgement.mode=explicit "
 							+ "but ShareAckMode.IMPLICIT is active; the container will "
-							+ "override it with implicit mode.");
+							+ "override it with implicit mode. To use explicit mode, set "
+							+ "ShareAckMode.EXPLICIT or ShareAckMode.MANUAL on the container properties instead.");
 				}
 				consumerProperties.put(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG,
 						ShareAcknowledgementMode.IMPLICIT.name());
