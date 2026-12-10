@@ -478,6 +478,7 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 		}
 		finally {
 			if (listenerError != null || result == null) {
+				currentObservation.getContext().put(RecordMessagingMessageListenerAdapter.class, Boolean.TRUE);
 				currentObservation.stop();
 			}
 		}
@@ -647,6 +648,8 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 				}
 			}
 		});
+		// The result callback stops the observation, even if its failure is rethrown below; the container must not
+		observation.getContext().put(RecordMessagingMessageListenerAdapter.class, Boolean.TRUE);
 		if (!asyncResult && handled.isCompletedExceptionally()) {
 			// A synchronous result is sent on this thread; let a failure reach the container
 			try {
