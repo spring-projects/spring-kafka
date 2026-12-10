@@ -60,6 +60,7 @@ import static org.mockito.Mockito.verify;
 				"share-listener-integration-test",
 				"share-container-explicit-test",
 				"share-container-implicit-test",
+				"share-container-implicit-explicit-factory-test",
 				"share-container-constraint-test",
 				"share-container-partial-test",
 				"share-container-concurrent-test",
@@ -209,6 +210,44 @@ class ShareKafkaMessageListenerContainerIntegrationTests {
 		try {
 			assertThat(latch.await(30, TimeUnit.SECONDS)).isTrue();
 			assertThat(received).hasSize(3);
+		}
+		finally {
+			container.stop();
+		}
+	}
+
+	@Test
+	void shouldUseImplicitModeWhenFactoryIsConfiguredWithExplicitMode(EmbeddedKafkaBroker broker) throws Exception {
+		String topic = "share-container-implicit-explicit-factory-test";
+		String groupId = "share-container-implicit-explicit-factory-group";
+		String bootstrapServers = broker.getBrokersAsString();
+
+		setShareAutoOffsetResetEarliest(bootstrapServers, groupId);
+		produceTestRecords(bootstrapServers, topic, 3);
+
+		Map<String, Object> consumerProps = createConsumerProps(bootstrapServers, groupId, true);
+		// One record per poll, so the next poll fails if the client is still in explicit mode
+		consumerProps.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 1);
+		DefaultShareConsumerFactory<String, String> factory = new DefaultShareConsumerFactory<>(consumerProps);
+
+		ContainerProperties containerProps = new ContainerProperties(topic);
+		containerProps.setShareAckMode(ContainerProperties.ShareAckMode.IMPLICIT);
+
+		CountDownLatch latch = new CountDownLatch(3);
+		List<String> received = Collections.synchronizedList(new ArrayList<>());
+		containerProps.setMessageListener((MessageListener<String, String>) record -> {
+			received.add(record.value());
+			latch.countDown();
+		});
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(factory, containerProps);
+		container.setBeanName("implicitWithExplicitFactoryContainer");
+		container.start();
+
+		try {
+			assertThat(latch.await(30, TimeUnit.SECONDS)).as("received=%s", received).isTrue();
+			assertThat(received).containsExactlyInAnyOrder("value0", "value1", "value2");
 		}
 		finally {
 			container.stop();

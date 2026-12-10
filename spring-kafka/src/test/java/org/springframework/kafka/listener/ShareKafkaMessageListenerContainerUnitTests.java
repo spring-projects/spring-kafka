@@ -373,6 +373,33 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 	}
 
 	@Test
+	void shouldPassImplicitOverrideToConsumerEvenWhenFactoryConfigIsExplicit() {
+		ShareConsumerFactory<String, String> conflictingFactory = mock();
+		given(conflictingFactory.getConfigurationProperties())
+				.willReturn(Map.of(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG, "explicit"));
+
+		ShareConsumer<String, String> mockConsumer = mock();
+		given(conflictingFactory.createShareConsumer(any(), any(), any()))
+				.willReturn(mockConsumer);
+		lenient().when(mockConsumer.poll(any())).thenReturn(null);
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setShareAckMode(ShareAckMode.IMPLICIT);
+		containerProperties.setMessageListener(messageListener);
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(conflictingFactory, containerProperties);
+		container.setBeanName("implicitConflictContainer");
+		container.start();
+		container.stop();
+
+		verify(conflictingFactory).createShareConsumer(
+				any(),
+				any(),
+				eq(Map.of(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG, "implicit")));
+	}
+
+	@Test
 	@SuppressWarnings("unchecked")
 	void shouldUseClientIdFromContainerProperties() {
 		ShareConsumerFactory<String, String> mockFactory = mock(ShareConsumerFactory.class);

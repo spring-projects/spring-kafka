@@ -536,6 +536,8 @@ The container validates this at startup and throws `IllegalStateException` if a 
 In `IMPLICIT` mode, acknowledgment is delegated entirely to the Kafka broker, which automatically accepts all acquired records regardless of processing outcome.
 No per-record acknowledgment API is available; the `ShareAcknowledgment` argument is always `null`.
 This maps directly to setting `share.acknowledgement.mode=implicit` in the Kafka client configuration.
+The container sets it on the consumer, overriding `share.acknowledgement.mode=explicit` in the share consumer factory configuration and logging a warning.
+Previously, the factory setting took effect and the listener stopped receiving records after the first poll.
 
 [source,java]
 ----
