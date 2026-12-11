@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * @author Soby Chacko
  */
+@SuppressWarnings("removal")
 public class DefaultKafkaHeaderMapperTrustPackagesTests {
 
 	@Test

@@ -104,7 +104,7 @@ public class DefaultKafkaConsumerFactoryTests {
 					@Override
 					protected KafkaConsumer<String, String> createKafkaConsumer(Map<String, Object> configProps) {
 						capturedConfig.set(new ConsumerConfig(configProps));
-						return mock(KafkaConsumer.class);
+						return mock();
 					}
 				};
 
@@ -132,7 +132,7 @@ public class DefaultKafkaConsumerFactoryTests {
 					@Override
 					protected Consumer<String, String> createRawConsumer(Map<String, Object> configProps) {
 						capturedConfig.set(new ConsumerConfig(configProps));
-						return mock(Consumer.class);
+						return mock();
 					}
 				};
 

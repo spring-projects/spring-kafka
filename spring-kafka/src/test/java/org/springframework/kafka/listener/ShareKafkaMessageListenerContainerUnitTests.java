@@ -473,7 +473,7 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
 		ConsumerRecords<String, String> records = new ConsumerRecords<>(
-				Map.of(new TopicPartition("test-topic", 0), List.of(record)));
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
 
 		AtomicBoolean firstPoll = new AtomicBoolean(true);
 		given(mockConsumer.poll(any())).willAnswer(invocation -> {
@@ -481,7 +481,7 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 				return records;
 			}
 			Thread.sleep(50);
-			return new ConsumerRecords<>(Map.of());
+			return ConsumerRecords.empty();
 		});
 
 		CountDownLatch latch = new CountDownLatch(1);
@@ -511,7 +511,7 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
 		ConsumerRecords<String, String> records = new ConsumerRecords<>(
-				Map.of(new TopicPartition("test-topic", 0), List.of(record)));
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
 
 		AtomicBoolean firstPoll = new AtomicBoolean(true);
 		given(mockConsumer.poll(any())).willAnswer(invocation -> {
@@ -519,7 +519,7 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 				return records;
 			}
 			Thread.sleep(50);
-			return new ConsumerRecords<>(Map.of());
+			return ConsumerRecords.empty();
 		});
 
 		CountDownLatch latch = new CountDownLatch(1);
@@ -1427,7 +1427,7 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 		try {
 			assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
 			Object listenerConsumer = KafkaTestUtils.getPropertyValue(container, "consumers", List.class).get(0);
-			Map<ConsumerRecord<?, ?>, ?> pending =
+			Map<?, ?> pending =
 					KafkaTestUtils.getPropertyValue(listenerConsumer, "pendingAcknowledgments", Map.class);
 
 			captured.get().renew();
@@ -1490,11 +1490,11 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 			await().atMost(Duration.ofSeconds(10)).until(() -> acknowledgments.size() == 2);
 			Object listenerConsumer = KafkaTestUtils.getPropertyValue(container, "consumers", List.class).get(0);
-			Map<ConsumerRecord<?, ?>, ?> pending =
+			Map<?, ?> pending =
 					KafkaTestUtils.getPropertyValue(listenerConsumer, "pendingAcknowledgments", Map.class);
-			assertThat(pending.keySet()).containsExactly(redelivery);
-			assertThat(KafkaTestUtils.getPropertyValue(listenerConsumer, "deferredAcknowledgments", List.class))
-					.isEmpty();
+			assertThat(pending.keySet()).singleElement().isEqualTo(redelivery);
+			List<?> deferred = KafkaTestUtils.getPropertyValue(listenerConsumer, "deferredAcknowledgments", List.class);
+			assertThat(deferred).isEmpty();
 			int attemptsAfterRetirement = firstDeliveryAttempts.get();
 
 			acknowledgments.get(1).acknowledge();
@@ -1564,7 +1564,7 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 		try {
 			assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
 			Object listenerConsumer = KafkaTestUtils.getPropertyValue(container, "consumers", List.class).get(0);
-			Map<ConsumerRecord<?, ?>, ?> pending =
+			Map<?, ?> pending =
 					KafkaTestUtils.getPropertyValue(listenerConsumer, "pendingAcknowledgments", Map.class);
 
 			captured.get().acknowledge();
