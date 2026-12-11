@@ -32,6 +32,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 
 import org.springframework.kafka.core.KafkaOperations;
@@ -75,7 +76,7 @@ public class DefaultAfterRollbackProcessorTests {
 		DefaultAfterRollbackProcessor<String, String> processor = new DefaultAfterRollbackProcessor<>(recoverer,
 				new FixedBackOff(0, 0), template, true);
 		Consumer<String, String> consumer = mock();
-		ConsumerGroupMetadata group = new ConsumerGroupMetadata("group");
+		ConsumerGroupMetadata group = mock();
 		given(consumer.groupMetadata()).willReturn(group);
 		MessageListenerContainer container = mock();
 		given(container.getContainerProperties()).willReturn(new ContainerProperties("topic"));
@@ -102,7 +103,7 @@ public class DefaultAfterRollbackProcessorTests {
 		DefaultAfterRollbackProcessor<String, String> processor = new DefaultAfterRollbackProcessor<>(recoverer,
 				new FixedBackOff(0, 0), template, true);
 		Consumer<String, String> consumer = mock();
-		ConsumerGroupMetadata group = new ConsumerGroupMetadata("group");
+		ConsumerGroupMetadata group = mock();
 		given(consumer.groupMetadata()).willReturn(group);
 		MessageListenerContainer container = mock();
 		given(container.getContainerProperties()).willReturn(new ContainerProperties("topic"));
@@ -137,7 +138,7 @@ public class DefaultAfterRollbackProcessorTests {
 		DefaultAfterRollbackProcessor<String, String> processor = new DefaultAfterRollbackProcessor<>(
 				(record, failure) -> recoveries.incrementAndGet(), new FixedBackOff(0, 0), template, true);
 		Consumer<String, String> consumer = mock();
-		ConsumerGroupMetadata group = new ConsumerGroupMetadata("group");
+		ConsumerGroupMetadata group = mock();
 		given(consumer.groupMetadata()).willReturn(group);
 		MessageListenerContainer container = mock();
 		ContainerProperties properties = new ContainerProperties("topic");
@@ -201,7 +202,7 @@ public class DefaultAfterRollbackProcessorTests {
 		DefaultAfterRollbackProcessor<String, String> processor = new DefaultAfterRollbackProcessor<>(
 				(record, failure) -> { }, new FixedBackOff(0, 0), template, true);
 		Consumer<String, String> consumer = mock();
-		ConsumerGroupMetadata group = new ConsumerGroupMetadata("group");
+		ConsumerGroupMetadata group = mock();
 		given(consumer.groupMetadata()).willReturn(group);
 		MessageListenerContainer container = mock();
 		ContainerProperties properties = new ContainerProperties("topic");
@@ -290,7 +291,7 @@ public class DefaultAfterRollbackProcessorTests {
 		ConsumerRecord<String, String> record2 = new ConsumerRecord<>("foo", 1, 1L, "foo", "bar");
 		List<ConsumerRecord<String, String>> records = Arrays.asList(record1, record2);
 		Consumer<String, String> consumer = mock();
-		ConsumerGroupMetadata group = new ConsumerGroupMetadata("group");
+		ConsumerGroupMetadata group = mock();
 		given(consumer.groupMetadata()).willReturn(group);
 		MessageListenerContainer container = mock();
 		given(container.getContainerProperties()).willReturn(new ContainerProperties("foo"));
@@ -387,7 +388,7 @@ public class DefaultAfterRollbackProcessorTests {
 		KafkaOperations<Object, Object> template = mock();
 		given(template.isTransactional()).willReturn(true);
 		given(template.inTransaction()).willReturn(true);
-		given(template.send(any(ProducerRecord.class))).willReturn(CompletableFuture.completedFuture(null));
+		given(template.send(ArgumentMatchers.<ProducerRecord<Object, Object>>any())).willReturn(CompletableFuture.completedFuture(null));
 		Consumer<String, String> consumer = mock();
 		given(consumer.groupMetadata()).willReturn(mock());
 		given(consumer.partitionsFor("orders-dlt", Duration.ofSeconds(5)))
