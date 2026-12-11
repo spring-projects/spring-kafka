@@ -1733,7 +1733,9 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 	@ParameterizedTest
 	@CsvSource({"false,false,true", "false,true,true", "true,false,true", "true,true,true",
 			"false,false,false", "false,true,false", "true,false,false", "true,true,false"})
-	void deserializationFailureGoesToRecovererInsteadOfListener(boolean keyFailure, boolean autoRenew, boolean malformed) {
+	void deserializationFailureGoesToRecovererInsteadOfListener(boolean keyFailure, boolean autoRenew,
+			boolean malformed) {
+
 		Deserializer<String> delegate = mock();
 		if (malformed) {
 			given(delegate.deserialize(eq("test-topic"), any(Headers.class), any(byte[].class)))
@@ -1751,9 +1753,6 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 			given(recoverer.recover(eq(record), any())).willReturn(AcknowledgeType.RELEASE);
 		}
 		ShareConsumer<String, String> consumer = mock();
-		given(this.shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of(
-				keyFailure ? ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG : ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
-				ErrorHandlingDeserializer.class));
 		given(this.shareConsumerFactory.createShareConsumer(any(), any(), any())).willReturn(consumer);
 		AtomicBoolean firstPoll = new AtomicBoolean(true);
 		given(consumer.poll(any())).willAnswer(invocation -> {

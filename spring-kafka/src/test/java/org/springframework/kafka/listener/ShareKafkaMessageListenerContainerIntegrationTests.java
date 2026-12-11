@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +37,7 @@ import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.Deserializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.awaitility.Awaitility;
@@ -47,6 +49,8 @@ import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.core.log.LogAccessor;
 import org.springframework.kafka.core.DefaultShareConsumerFactory;
 import org.springframework.kafka.support.ShareAcknowledgment;
+import org.springframework.kafka.support.serializer.DeserializationException;
+import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
@@ -72,6 +76,7 @@ import static org.mockito.Mockito.verify;
 				"share-container-lifecycle-test",
 				"share-container-recoverer-release-test",
 				"share-container-deser-error-test",
+				"share-container-ehd-test",
 				"share-container-async-commit-test",
 				"share-container-async-callback-test"
 		},
@@ -569,6 +574,55 @@ class ShareKafkaMessageListenerContainerIntegrationTests {
 		finally {
 			container.stop();
 		}
+	}
+
+	@Test
+	void shouldRouteErrorHandlingDeserializerFailureToRecoverer(EmbeddedKafkaBroker broker) throws Exception {
+		String topic = "share-container-ehd-test";
+		String groupId = "share-container-ehd-group";
+		String bootstrapServers = broker.getBrokersAsString();
+
+		setShareAutoOffsetResetEarliest(bootstrapServers, groupId);
+
+		// The delegate fails for "bad", so ErrorHandlingDeserializer returns a null value with an exception header
+		// and poll() succeeds. The record must reach the recoverer, not the listener. A tombstone has no
+		// header and must still reach the listener. Records are processed in order on one partition,
+		// so once the last record has arrived the first two have been handled.
+		try (var producer = createProducer(bootstrapServers)) {
+			producer.send(new ProducerRecord<>(topic, "bad-key", "bad")).get();
+			producer.send(new ProducerRecord<>(topic, "tombstone", null)).get();
+			producer.send(new ProducerRecord<>(topic, "good-key", "good")).get();
+		}
+
+		Map<String, Object> consumerProps = createConsumerProps(bootstrapServers, groupId, false);
+		consumerProps.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ErrorHandlingDeserializer.class);
+		consumerProps.put(ErrorHandlingDeserializer.VALUE_DESERIALIZER_CLASS, FailOnBadDeserializer.class);
+		DefaultShareConsumerFactory<String, String> factory = new DefaultShareConsumerFactory<>(consumerProps);
+
+		List<String> received = new CopyOnWriteArrayList<>();
+		List<String> recovered = new CopyOnWriteArrayList<>();
+		ContainerProperties containerProps = new ContainerProperties(topic);
+		containerProps.setMessageListener((MessageListener<String, String>) record ->
+				received.add(record.key() + "=" + record.value()));
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(factory, containerProps);
+		container.setShareConsumerRecordRecoverer((record, ex) -> {
+			assertThat(ex).isInstanceOf(DeserializationException.class);
+			recovered.add(String.valueOf(record.key()));
+			return AcknowledgeType.REJECT;
+		});
+		container.setBeanName("ehdTestContainer");
+		container.start();
+
+		try {
+			Awaitility.await().atMost(30, TimeUnit.SECONDS).until(() -> received.contains("good-key=good"));
+		}
+		finally {
+			container.stop();
+		}
+		assertThat(received).containsExactly("tombstone=null", "good-key=good");
+		assertThat(recovered).containsExactly("bad-key");
 	}
 
 	@Test
@@ -1721,6 +1775,19 @@ class ShareKafkaMessageListenerContainerIntegrationTests {
 			assertThat(this.accepts.values()).allMatch(count -> count == 1);
 			assertThat(this.commitErrors).isEmpty();
 			assertThat(container.isInExpectedState()).isTrue();
+		}
+
+	}
+
+	public static class FailOnBadDeserializer implements Deserializer<String> {
+
+		@Override
+		public String deserialize(String topic, byte[] data) {
+			String value = new String(data, StandardCharsets.UTF_8);
+			if ("bad".equals(value)) {
+				throw new IllegalArgumentException("cannot deserialize " + value);
+			}
+			return value;
 		}
 
 	}
