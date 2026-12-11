@@ -28,6 +28,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.tck.TestObservationRegistry;
+import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import org.apache.kafka.clients.consumer.AcknowledgeType;
 import org.apache.kafka.clients.consumer.AcknowledgementCommitCallback;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -52,6 +56,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.core.log.LogAccessor;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.kafka.config.KafkaListenerEndpoint;
@@ -623,6 +628,107 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 		verify(mockConsumer).commitAsync();
 		verify(mockConsumer, never()).commitSync();
+	}
+
+	@Test
+	void shouldObserveListenerWhenObservationEnabled() throws Exception {
+		TestObservationRegistry observationRegistry = TestObservationRegistry.create();
+		AtomicReference<@Nullable Observation> currentObservation = new AtomicReference<>();
+		ShareKafkaMessageListenerContainer<String, String> container = observedContainer(observationRegistry,
+				rec -> currentObservation.set(observationRegistry.getCurrentObservation()));
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+					TestObservationRegistryAssert.assertThat(observationRegistry)
+							.hasObservationWithNameEqualTo("spring.kafka.listener")
+							.that()
+							.hasBeenStarted()
+							.hasBeenStopped()
+							.hasLowCardinalityKeyValue("messaging.source.name", "test-topic")
+							.hasLowCardinalityKeyValue("spring.kafka.listener.id", "observedContainer"));
+			assertThat(currentObservation.get()).isNotNull();
+		}
+		finally {
+			container.stop();
+		}
+	}
+
+	@Test
+	void shouldRecordListenerErrorOnObservation() throws Exception {
+		TestObservationRegistry observationRegistry = TestObservationRegistry.create();
+		ShareKafkaMessageListenerContainer<String, String> container = observedContainer(observationRegistry,
+				rec -> {
+					throw new IllegalStateException("listener failed");
+				});
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+					TestObservationRegistryAssert.assertThat(observationRegistry)
+							.hasObservationWithNameEqualTo("spring.kafka.listener")
+							.that()
+							.hasBeenStopped()
+							.hasError());
+		}
+		finally {
+			container.stop();
+		}
+	}
+
+	@Test
+	void shouldUseObservationRegistryFromApplicationContextWhenObservationEnabled() throws Exception {
+		TestObservationRegistry observationRegistry = TestObservationRegistry.create();
+		GenericApplicationContext applicationContext = new GenericApplicationContext();
+		applicationContext.registerBean(ObservationRegistry.class, () -> observationRegistry);
+		applicationContext.refresh();
+		CountDownLatch latch = new CountDownLatch(1);
+		ShareKafkaMessageListenerContainer<String, String> container = observedContainer(ObservationRegistry.NOOP,
+				rec -> latch.countDown());
+		container.setApplicationContext(applicationContext);
+		container.start();
+		try {
+			assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+			await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+					TestObservationRegistryAssert.assertThat(observationRegistry)
+							.hasObservationWithNameEqualTo("spring.kafka.listener")
+							.that()
+							.hasBeenStopped());
+		}
+		finally {
+			container.stop();
+			applicationContext.close();
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private ShareKafkaMessageListenerContainer<String, String> observedContainer(
+			ObservationRegistry observationRegistry, MessageListener<String, String> listener) {
+
+		ShareConsumerFactory<String, String> mockFactory = mock(ShareConsumerFactory.class);
+		given(mockFactory.getConfigurationProperties()).willReturn(Map.of());
+		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		given(mockFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, "key", "value");
+		ConsumerRecords<String, String> records = new ConsumerRecords<>(
+				Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+		AtomicBoolean firstPoll = new AtomicBoolean(true);
+		given(mockConsumer.poll(any())).willAnswer(invocation -> {
+			if (firstPoll.compareAndSet(true, false)) {
+				return records;
+			}
+			Thread.sleep(50);
+			return ConsumerRecords.empty();
+		});
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setGroupId("observedGroup");
+		containerProperties.setObservationEnabled(true);
+		containerProperties.setObservationRegistry(observationRegistry);
+		containerProperties.setMessageListener(listener);
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(mockFactory, containerProperties);
+		container.setBeanName("observedContainer");
+		return container;
 	}
 
 	@Test
