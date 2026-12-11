@@ -78,6 +78,7 @@ import org.springframework.util.StringUtils;
  *
  * @author Soby Chacko
  * @author Minju Kim
+ * @author Ngoc Nhan
  *
  * @since 4.0
  *
@@ -367,7 +368,9 @@ public class ShareKafkaMessageListenerContainer<K, V>
 				this.logger.info("Share consumer configured for explicit acknowledgment mode");
 			}
 
-			this.consumer.subscribe(Arrays.asList(containerProperties.getTopics()));
+			String[] topics = containerProperties.getTopics();
+			Assert.notNull(topics,  "topics cannot be null");
+			this.consumer.subscribe(Arrays.asList(topics));
 		}
 
 		@Nullable
@@ -376,7 +379,6 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		}
 
 		@Override
-		@SuppressWarnings({"unchecked", "rawtypes"})
 		public void run() {
 			initialize();
 			Throwable exitThrowable = null;
@@ -596,7 +598,7 @@ public class ShareKafkaMessageListenerContainer<K, V>
 
 			private final ConsumerRecord<K, V> record;
 
-			private final AtomicReference<AcknowledgeType> acknowledgmentType = new AtomicReference<>();
+			private final AtomicReference<@Nullable AcknowledgeType> acknowledgmentType = new AtomicReference<>();
 
 			ShareConsumerAcknowledgment(ConsumerRecord<K, V> record) {
 				this.record = record;

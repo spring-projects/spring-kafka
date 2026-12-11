@@ -35,6 +35,7 @@ import org.springframework.util.Assert;
  *
  * @author Soby Chacko
  * @author Burak Kalayci
+ * @author Ngoc Nhan
  * @since 4.0
  */
 public abstract class AbstractShareKafkaMessageListenerContainer<K, V>
@@ -82,7 +83,7 @@ public abstract class AbstractShareKafkaMessageListenerContainer<K, V>
 		Assert.notNull(containerProperties, "'containerProperties' cannot be null");
 		Assert.notNull(shareConsumerFactory, "'shareConsumerFactory' cannot be null");
 		this.shareConsumerFactory = (ShareConsumerFactory<K, V>) shareConsumerFactory;
-		String @Nullable [] topics = containerProperties.getTopics();
+		String[] topics = containerProperties.getTopics();
 		Assert.notNull(topics, "'topics' must be provided");
 		this.containerProperties = new ContainerProperties(topics);
 		BeanUtils.copyProperties(containerProperties, this.containerProperties, "topics");
