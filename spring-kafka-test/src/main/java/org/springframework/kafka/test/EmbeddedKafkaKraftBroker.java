@@ -292,6 +292,10 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		this.brokerProperties.putIfAbsent("group.initial.rebalance.delay.ms", "0");
 		this.brokerProperties.putIfAbsent("offsets.topic.replication.factor", "" + this.count);
 		this.brokerProperties.putIfAbsent("num.partitions", "" + this.partitionsPerTopic);
+		// The default 50 partitions make the lazy creation of internal topics (and loading their coordinators) slow
+		this.brokerProperties.putIfAbsent("offsets.topic.num.partitions", "1");
+		this.brokerProperties.putIfAbsent("transaction.state.log.num.partitions", "1");
+		this.brokerProperties.putIfAbsent("share.coordinator.state.topic.num.partitions", "1");
 	}
 
 	private void logDir(Properties brokerConfigProperties) {
