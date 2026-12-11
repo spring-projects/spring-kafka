@@ -5,6 +5,7 @@
 
 package org.springframework.kafka.test;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -28,6 +29,7 @@ import static org.awaitility.Awaitility.await;
 /**
  * @author Gary Russell
  * @author Wouter Coekaerts
+ * @author Soby Chacko
  * @since 3.1
  *
  */
@@ -39,6 +41,17 @@ public class EmbeddedKafkaKraftBrokerTests {
 		kafka.afterPropertiesSet();
 		assertThat(StringUtils.hasText(kafka.getBrokersAsString())).isTrue();
 		kafka.destroy();
+	}
+
+	@Test
+	void baseDirectoryIsOwnedByBrokerAndDeletedOnDestroy() {
+		EmbeddedKafkaKraftBroker kafka = new EmbeddedKafkaKraftBroker(1, 1);
+		kafka.afterPropertiesSet();
+		Path baseDirectory = Path.of(kafka.getCluster().nodes().baseDirectory());
+		assertThat(baseDirectory.getFileName().toString()).startsWith("spring.kafka.kraft.");
+		assertThat(baseDirectory).isDirectory();
+		kafka.destroy();
+		assertThat(baseDirectory).doesNotExist();
 	}
 
 	@Test
