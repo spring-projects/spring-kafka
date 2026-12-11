@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.AbstractMap.SimpleEntry;
 import java.util.Arrays;
@@ -109,6 +110,8 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	private final AtomicBoolean initialized = new AtomicBoolean();
 
 	private @Nullable KafkaClusterTestKit cluster;
+
+	private @Nullable Path baseDirectory;
 
 	private int[] kafkaPorts;
 
@@ -223,8 +226,12 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		Exception lastException = null;
 		for (int attempt = 1; attempt <= maxAttempts; attempt++) {
 			try {
+				// Kafka's default base directory registers its own JVM shutdown hook to delete it,
+				// which can race with the cluster shutdown triggered by the application context.
+				this.baseDirectory = Files.createTempDirectory("spring.kafka.kraft.");
 				KafkaClusterTestKit.Builder clusterBuilder = new KafkaClusterTestKit.Builder(
 						new TestKitNodes.Builder()
+								.setBaseDirectory(this.baseDirectory)
 								.setCombined(true)
 								.setNumBrokerNodes(this.count)
 								.setNumControllerNodes(this.count)
@@ -233,6 +240,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 				this.cluster = clusterBuilder.build();
 			}
 			catch (Exception ex) {
+				deleteBaseDirectory();
 				throw new IllegalStateException("Failed to create embedded cluster", ex);
 			}
 
@@ -248,6 +256,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 				LOGGER.warn("KRaft cluster startup attempt " + attempt + " of " + maxAttempts + " failed: " + ex.getMessage());
 				Utils.closeQuietly(this.cluster, "embedded Kafka cluster");
 				this.cluster = null;
+				deleteBaseDirectory();
 			}
 		}
 
@@ -278,10 +287,28 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	public void destroy() {
 		AtomicReference<@Nullable Throwable> shutdownFailure = new AtomicReference<>();
 		Utils.closeQuietly(cluster, "embedded Kafka cluster", shutdownFailure);
+		deleteBaseDirectory();
 		if (shutdownFailure.get() != null) {
 			throw new IllegalStateException("Failed to shut down embedded Kafka cluster", shutdownFailure.get());
 		}
 		this.cluster = null;
+	}
+
+	/**
+	 * Delete the base directory after the cluster is closed. The cluster deletes it itself
+	 * on a successful close, so this only cleans up after a failed startup or shutdown.
+	 */
+	private void deleteBaseDirectory() {
+		Path directory = this.baseDirectory;
+		this.baseDirectory = null;
+		if (directory != null) {
+			try {
+				Utils.delete(directory.toFile());
+			}
+			catch (IOException ex) {
+				LOGGER.warn(ex, () -> "Failed to delete embedded Kafka directory " + directory);
+			}
+		}
 	}
 
 	private void addDefaultBrokerPropsIfAbsent() {
