@@ -103,6 +103,7 @@ import org.springframework.util.StringUtils;
  * @author Jiyeon Kim
  * @author Minju Kim
  * @author Karan Kumar Ratra
+ * @author Ngoc Nhan
  *
  * @since 4.0
  *
@@ -411,7 +412,7 @@ public class ShareKafkaMessageListenerContainer<K, V>
 
 		private final long ackTimeoutMs;
 
-		ShareListenerConsumer(GenericMessageListener<?> listener, String consumerClientId) {
+		ShareListenerConsumer(GenericMessageListener<?> listener, @Nullable String consumerClientId) {
 			this.genericListener = listener;
 			this.clientId = consumerClientId;
 			ContainerProperties containerProperties = getContainerProperties();
@@ -477,7 +478,9 @@ public class ShareKafkaMessageListenerContainer<K, V>
 				});
 			}
 
-			this.consumer.subscribe(Arrays.asList(containerProperties.getTopics()));
+			String[] topics = containerProperties.getTopics();
+			Assert.notNull(topics,  "topics cannot be null");
+			this.consumer.subscribe(Arrays.asList(topics));
 		}
 
 		/**
@@ -499,7 +502,6 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		}
 
 		@Override
-		@SuppressWarnings({"unchecked", "rawtypes"})
 		public void run() {
 			initialize();
 			Throwable exitThrowable = null;
@@ -871,7 +873,7 @@ public class ShareKafkaMessageListenerContainer<K, V>
 
 			private final ConsumerRecord<K, V> record;
 
-			private final AtomicReference<AcknowledgeType> acknowledgmentType = new AtomicReference<>();
+			private final AtomicReference<@Nullable AcknowledgeType> acknowledgmentType = new AtomicReference<>();
 
 			// Set when the record was redelivered while this delivery was pending; guarded by this
 			private boolean retired;
