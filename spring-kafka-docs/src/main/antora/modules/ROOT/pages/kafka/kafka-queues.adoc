@@ -629,7 +629,7 @@ Use this mode only when per-record delivery guarantees are not required.
 |`IMPLICIT`
 |Kafka broker
 |Broker auto-ACCEPTs
-|Broker auto-ACCEPTs (no recovery)
+|Broker auto-ACCEPTs; the recoverer's acknowledgment decision is ignored
 |===
 
 [[share-ack-mode-migration]]
@@ -874,6 +874,9 @@ When the listener throws an exception, the container delegates to a `ShareConsum
 The default is `ShareConsumerRecordRecoverer.REJECTING` (log and REJECT); `ShareConsumerRecordRecoverer.RELEASING` is also available (log and RELEASE for redelivery).
 
 You can provide a custom recoverer to RELEASE records for transient failures (for example, downstream timeouts) so they can be redelivered to another consumer, while REJECTing permanent failures.
+
+When a `null` key or value has an `ErrorHandlingDeserializer` exception header, the container passes the `DeserializationException` to the recoverer without invoking the listener.
+Applications that handled these failures in the listener should move that handling to a custom recoverer.
 
 ===== Configuring a Custom Recoverer
 
