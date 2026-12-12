@@ -5,9 +5,29 @@
 Normally, when using `AckMode.MANUAL` or `AckMode.MANUAL_IMMEDIATE`, the acknowledgments must be acknowledged in order, because Kafka does not maintain state for each record, only a committed offset for each group/partition.
 Starting with version 2.8, you can now set the container property `asyncAcks`, which allows the acknowledgments for records returned by the poll to be acknowledged in any order.
 The listener container will defer the out-of-order commits until the missing acknowledgments are received.
-The consumer will be paused (no new records delivered) until all the offsets for the previous poll have been committed.
+By default, the consumer will be paused (no new records delivered) until all the offsets for the previous poll have been committed.
 
 IMPORTANT: While this feature allows applications to process records asynchronously, it should be understood that it increases the possibility of duplicate deliveries after a failure.
 
 IMPORTANT: When `asyncAcks` is activated, it is not possible to use `nack()` (negative acknowledgments) when xref:kafka/receiving-messages/message-listener-container.adoc#committing-offsets[Committing Offsets].
 
+[[bounded-async-acks]]
+== Acknowledging Across Polls
+
+Set `asyncAcksMaxInFlight` to a positive value to allow more than one poll to be outstanding.
+Each child consumer counts the records it has received across all of its partitions, including acknowledged records beyond a gap, until their offsets have been committed.
+The container pauses delivery while fewer than `max.poll.records` slots are free.
+Choose a limit of at least `max.poll.records`; the default limit of zero retains the single-poll behavior.
+
+For example, with a limit of two and `max.poll.records=1`, the listener can receive record B while A in the same partition is still running.
+Acknowledging B frees neither slot until A is acknowledged and the consumer commits past both.
+Other partitions can advance their own committed offsets independently.
+A user-requested pause still requires a user-requested resume.
+
+Use this option with a non-transactional record listener, `asyncAcks=true`, a manual acknowledgment mode, synchronous commits, and an explicit `CommonContainerStoppingErrorHandler`.
+Auto-commit, `fixTxOffsets`, and listener seeks are unsupported.
+A custom offset metadata provider must preserve the supplied offset.
+Do not reposition or commit the raw consumer in application callbacks.
+A normal stop or revocation attempts to commit the acknowledged prefix.
+On partition loss the container discards the outstanding acknowledgments for that partition.
+A new owner can receive records beyond the last successful commit again, including records whose application work already finished.
