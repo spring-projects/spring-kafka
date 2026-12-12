@@ -3009,6 +3009,10 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				if (cRecord == null) {
 					continue;
 				}
+				// Once the head is redelivered, its new result decides whether another seek is needed.
+				if (!this.asyncRetryOffsets.isEmpty()) {
+					this.asyncRetryOffsets.remove(new TopicPartition(cRecord.topic(), cRecord.partition()), cRecord.offset());
+				}
 				if (shouldSkipForAsyncRetry(cRecord)) {
 					// Head on this partition is in async retry; the seek will re-fetch
 					// this record next poll. Drop the offset from offsetsInThisBatch so
@@ -3358,7 +3362,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 							KafkaMessageListenerContainer.this.thisOrParentContainer);
 				}
 				catch (RecordInRetryException e) {
-					removeOffsetsInBatch(retryRecords);
+					discardOffsetsFrom(cRecord);
 					throw e;
 				}
 			}
@@ -3379,6 +3383,37 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				if (!records.isEmpty()) {
 					this.remainingRecords = new ConsumerRecords<>(records, Map.of());
 					this.pauseForPending = true;
+					return;
+				}
+			}
+			if (!this.asyncReplies || this.offsetsInThisBatch == null) {
+				return;
+			}
+			if (this.commonErrorHandler.isAckAfterHandle()) {
+				doAck(cRecord);
+			}
+			else {
+				removeOffsetsInBatch(List.of(cRecord));
+			}
+		}
+
+		// A seek replays the failed offset and its successors. Discard their old
+		// acknowledgments together so a later completion cannot commit past the failure.
+		private synchronized void discardOffsetsFrom(ConsumerRecord<K, V> record) {
+			if (this.offsetsInThisBatch == null || this.deferredOffsets == null) {
+				return;
+			}
+			TopicPartition partition = new TopicPartition(record.topic(), record.partition());
+			List<Long> offsets = this.offsetsInThisBatch.get(partition);
+			if (offsets != null) {
+				this.failedRecords.removeIf(failure -> failure.record.topic().equals(record.topic())
+						&& failure.record.partition() == record.partition() && failure.record.offset() >= record.offset());
+				offsets.removeIf(offset -> offset >= record.offset());
+				Objects.requireNonNull(this.deferredOffsets.get(partition))
+						.removeIf(deferred -> deferred.offset() >= record.offset());
+				if (offsets.isEmpty()) {
+					this.offsetsInThisBatch.remove(partition);
+					this.deferredOffsets.remove(partition);
 				}
 			}
 		}
@@ -4015,7 +4050,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			return ListenerUtils.withLeaderEpoch(createOffsetAndMetadata(offset), offset, leaderEpoch);
 		}
 
-		private final class ConsumerAcknowledgment implements Acknowledgment {
+		private final class ConsumerAcknowledgment implements MessagingMessageListenerAdapter.AsyncFailureAcknowledgment {
 
 			private final ConsumerRecord<K, V> cRecord;
 
@@ -4034,9 +4069,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			public void acknowledge() {
 				synchronized (ListenerConsumer.this) {
 					if (!this.acked) {
-						Map<TopicPartition, List<Long>> currentOffsets = ListenerConsumer.this.offsetsInThisBatch;
-						TopicPartition partition = new TopicPartition(this.cRecord.topic(), this.cRecord.partition());
-						if (currentOffsets == null || (this.offsets != null && currentOffsets.get(partition) == this.offsets)) {
+						if (isCurrentDelivery()) {
 							doAck(this.cRecord);
 						}
 						else {
@@ -4044,6 +4077,22 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 									+ KafkaUtils.format(this.cRecord));
 						}
 						this.acked = true;
+					}
+				}
+			}
+
+			private boolean isCurrentDelivery() {
+				Map<TopicPartition, List<Long>> current = ListenerConsumer.this.offsetsInThisBatch;
+				TopicPartition partition = new TopicPartition(this.cRecord.topic(), this.cRecord.partition());
+				return current == null || (this.offsets != null && current.get(partition) == this.offsets
+						&& !this.offsets.isEmpty() && this.cRecord.offset() <= this.offsets.getLast());
+			}
+
+			@Override
+			public void onFailure(Runnable retry) {
+				synchronized (ListenerConsumer.this) {
+					if (!this.acked && isCurrentDelivery()) {
+						retry.run();
 					}
 				}
 			}
