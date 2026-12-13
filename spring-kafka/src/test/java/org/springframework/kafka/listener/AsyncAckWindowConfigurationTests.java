@@ -27,6 +27,14 @@ import static org.mockito.Mockito.mock;
 class AsyncAckWindowConfigurationTests {
 
 	@Test
+	void rejectListenersThatCannotAcknowledgeRecords() {
+		var container = container();
+		container.getContainerProperties().setMessageListener((MessageListener<String, String>) record -> { });
+		assertThatIllegalStateException().isThrownBy(container::start)
+				.withMessageContaining("acknowledging record listener");
+	}
+
+	@Test
 	void requireExplicitManualRecordAcknowledgmentsAndSynchronousCommits() {
 		List<Consumer<ContainerProperties>> invalid = List.of(
 				p -> p.setAsyncAcks(false),

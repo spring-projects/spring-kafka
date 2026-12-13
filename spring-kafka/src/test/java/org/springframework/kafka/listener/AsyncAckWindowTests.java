@@ -7,11 +7,14 @@ package org.springframework.kafka.listener;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,19 +35,21 @@ class AsyncAckWindowTests {
 	void reserveAWholePollAndReleaseOnlyAConfirmedPrefix() {
 		var window = new AsyncAckWindow(4, 2);
 		var a = record(FIRST, 5);
-		var b = record(FIRST, 8);
+		var b = new ConsumerRecord<>(FIRST.topic(), FIRST.partition(), 8L, 0L, TimestampType.NO_TIMESTAMP_TYPE,
+				0, 0, "key", "value", new RecordHeaders(), Optional.of(17));
 		var c = record(SECOND, 0);
 		window.capture(new ConsumerRecords<>(Map.of(FIRST, List.of(a, b)), Map.of()));
 		assertThat(window.canPoll()).isTrue();
 		window.capture(new ConsumerRecords<>(Map.of(SECOND, List.of(c)), Map.of()));
-		window.ticket(b).acknowledge();
+		assertThat(window.ticket(b).acknowledge()).isTrue();
+		assertThat(window.ticket(b).acknowledge()).isFalse();
 		window.ticket(c).acknowledge();
 		assertThat(window.committable()).containsOnlyKeys(SECOND);
 		assertThat(window.canPoll()).isFalse();
 		window.committed(window.committable());
 		assertThat(window.canPoll()).isTrue();
 		window.ticket(a).acknowledge();
-		assertThat(window.committable().get(FIRST).offset()).isEqualTo(9);
+		assertThat(window.committable().get(FIRST)).isEqualTo(new OffsetAndMetadata(9, Optional.of(17), ""));
 		window.committed(Map.of(FIRST, new OffsetAndMetadata(6)));
 		assertThat(window.committable().get(FIRST).offset()).isEqualTo(9);
 		window.committed(window.committable());

@@ -10,11 +10,13 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.jspecify.annotations.Nullable;
 
 import org.springframework.util.Assert;
 
@@ -50,7 +52,7 @@ final class AsyncAckWindow {
 		for (TopicPartition partition : records.partitions()) {
 			Map<Long, Ticket> entries = this.partitions.computeIfAbsent(partition, key -> new LinkedHashMap<>());
 			for (ConsumerRecord<?, ?> record : records.records(partition)) {
-				Ticket ticket = new Ticket(new OffsetAndMetadata(record.offset() + 1, record.leaderEpoch(), ""));
+				Ticket ticket = new Ticket(record.leaderEpoch().orElse(null));
 				Assert.state(entries.putIfAbsent(record.offset(), ticket) == null, "Unexpected redelivery before commit");
 				this.size++;
 			}
@@ -65,11 +67,16 @@ final class AsyncAckWindow {
 	Map<TopicPartition, OffsetAndMetadata> committable() {
 		Map<TopicPartition, OffsetAndMetadata> commits = new HashMap<>();
 		this.partitions.forEach((partition, entries) -> {
-			for (Ticket ticket : entries.values()) {
-				if (!ticket.acknowledged) {
+			Map.Entry<Long, Ticket> last = null;
+			for (var entry : entries.entrySet()) {
+				if (!entry.getValue().acknowledged) {
 					break;
 				}
-				commits.put(partition, ticket.next);
+				last = entry;
+			}
+			if (last != null) {
+				commits.put(partition, new OffsetAndMetadata(last.getKey() + 1,
+						Optional.ofNullable(last.getValue().leaderEpoch), ""));
 			}
 		});
 		return commits;
@@ -102,16 +109,20 @@ final class AsyncAckWindow {
 
 	static final class Ticket {
 
-		private final OffsetAndMetadata next;
+		private final @Nullable Integer leaderEpoch;
 
 		private volatile boolean acknowledged;
 
-		Ticket(OffsetAndMetadata next) {
-			this.next = next;
+		Ticket(@Nullable Integer leaderEpoch) {
+			this.leaderEpoch = leaderEpoch;
 		}
 
-		void acknowledge() {
+		synchronized boolean acknowledge() {
+			if (this.acknowledged) {
+				return false;
+			}
 			this.acknowledged = true;
+			return true;
 		}
 
 	}

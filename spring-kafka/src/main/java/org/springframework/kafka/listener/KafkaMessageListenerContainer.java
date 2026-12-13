@@ -963,6 +963,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			Properties consumerProperties = propertiesFromConsumerPropertyOverrides();
 			checkGroupInstance(consumerProperties, KafkaMessageListenerContainer.this.consumerFactory);
 			this.autoCommit = determineAutoCommit(consumerProperties);
+			this.listenerType = listenerType;
 			this.asyncAckWindow = createAsyncAckWindow(listener, consumerProperties);
 			this.consumer =
 					KafkaMessageListenerContainer.this.consumerFactory.createConsumer(
@@ -1024,7 +1025,6 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			else {
 				this.inFlightAsyncResults = null;
 			}
-			this.listenerType = listenerType;
 			this.isConsumerAwareListener = listenerType.equals(ListenerType.ACKNOWLEDGING_CONSUMER_AWARE)
 					|| listenerType.equals(ListenerType.CONSUMER_AWARE);
 			this.commonErrorHandler = determineCommonErrorHandler();
@@ -1109,6 +1109,9 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					"asyncAcksMaxInFlight requires asyncAcks and a manual AckMode");
 			Assert.state(!(listener instanceof BatchMessageListener) && this.transactionManager == null,
 					"asyncAcksMaxInFlight requires a non-transactional record listener");
+			Assert.state(this.listenerType == ListenerType.ACKNOWLEDGING
+							|| this.listenerType == ListenerType.ACKNOWLEDGING_CONSUMER_AWARE,
+					"asyncAcksMaxInFlight requires an acknowledging record listener");
 			Assert.state(this.syncCommits && !this.autoCommit && !this.fixTxOffsets,
 					"asyncAcksMaxInFlight requires synchronous manual commits without fixTxOffsets");
 			Assert.state(getCommonErrorHandler() instanceof CommonContainerStoppingErrorHandler,
@@ -2068,7 +2071,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			}
 			if (pauseForAsyncAcks() && !this.pausedForAsyncAcks) {
 				this.pausedForAsyncAcks = true;
-				this.logger.debug(() -> "Pausing for incomplete async acks: " + this.offsetsInThisBatch);
+				this.logger.debug(() -> this.asyncAckWindow != null ? "Insufficient space for another poll"
+						: "Pausing for incomplete async acks: " + this.offsetsInThisBatch);
 			}
 			if (!this.consumerPaused && (isPauseRequested() || this.pausedForAsyncAcks)
 					|| this.pauseForPending) {
@@ -3599,7 +3603,9 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		}
 
 		private void ackWindowTicket(AsyncAckWindow.Ticket ticket) {
-			ticket.acknowledge();
+			if (!ticket.acknowledge()) {
+				return;
+			}
 			if (Thread.currentThread() == this.consumerThread) {
 				if (this.isManualImmediateAck) {
 					commitAckWindow(Objects.requireNonNull(this.asyncAckWindow));
@@ -4124,14 +4130,16 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			@Override
 			public void acknowledge() {
+				if (this.ticket != null) {
+					// A synchronous commit on the consumer thread must not block other tickets.
+					ackWindowTicket(this.ticket);
+					return;
+				}
 				synchronized (ListenerConsumer.this) {
 					if (!this.acked) {
 						Map<TopicPartition, List<Long>> currentOffsets = ListenerConsumer.this.offsetsInThisBatch;
 						TopicPartition partition = new TopicPartition(this.cRecord.topic(), this.cRecord.partition());
-						if (this.ticket != null) {
-							ackWindowTicket(this.ticket);
-						}
-						else if (currentOffsets == null || (this.offsets != null && currentOffsets.get(partition) == this.offsets)) {
+						if (currentOffsets == null || (this.offsets != null && currentOffsets.get(partition) == this.offsets)) {
 							doAck(this.cRecord);
 						}
 						else {

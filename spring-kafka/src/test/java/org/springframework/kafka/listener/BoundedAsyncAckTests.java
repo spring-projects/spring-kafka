@@ -41,7 +41,7 @@ import static org.awaitility.Awaitility.await;
  * @author 김 재욱
  */
 @EmbeddedKafka(partitions = 1, topics = { "boundedMANUAL", "boundedMANUAL_IMMEDIATE", "boundedDefault", "boundedStop",
-		"boundedSeek" })
+		"boundedSeek", "boundedPrefix" })
 class BoundedAsyncAckTests {
 
 	@ParameterizedTest
@@ -67,6 +67,25 @@ class BoundedAsyncAckTests {
 			assertThat(scenario.deliveries.poll(250, TimeUnit.MILLISECONDS)).isNull();
 			scenario.container.resumePartition(partition);
 			scenario.next().acknowledge();
+			await().until(() -> scenario.committed() == 3);
+		}
+	}
+
+	@Test
+	void resumeAsSoonAsTheCommittedPrefixMakesRoomForAFullPoll() throws Exception {
+		try (var scenario = new Scenario("boundedPrefix", AckMode.MANUAL, 3, null, 2)) {
+			scenario.send("A");
+			var a = scenario.next();
+			scenario.send("B");
+			var b = scenario.next();
+			assertThat(scenario.paused.await(10, TimeUnit.SECONDS)).isTrue();
+			scenario.send("C");
+			assertThat(scenario.deliveries).isEmpty();
+			a.acknowledge();
+			var c = scenario.next();
+			assertThat(scenario.committed()).isEqualTo(1);
+			c.acknowledge();
+			b.acknowledge();
 			await().until(() -> scenario.committed() == 3);
 		}
 	}
@@ -159,6 +178,12 @@ class BoundedAsyncAckTests {
 		}
 
 		Scenario(String topic, AckMode mode, int limit, AcknowledgingMessageListener<Integer, String> listener) {
+			this(topic, mode, limit, listener, 1);
+		}
+
+		Scenario(String topic, AckMode mode, int limit, AcknowledgingMessageListener<Integer, String> listener,
+				int maxPollRecords) {
+
 			this.topic = topic;
 			var properties = new ContainerProperties(topic);
 			properties.setAckMode(mode);
@@ -172,7 +197,8 @@ class BoundedAsyncAckTests {
 					? (record, ack) -> this.deliveries.add(ack) : listener;
 			properties.setMessageListener(target);
 			var config = KafkaTestUtils.consumerProps(this.broker, topic, false);
-			config.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 1);
+			properties.getKafkaConsumerProperties().setProperty(ConsumerConfig.MAX_POLL_RECORDS_CONFIG,
+					Integer.toString(maxPollRecords));
 			this.container = new KafkaMessageListenerContainer<>(new DefaultKafkaConsumerFactory<>(config), properties);
 			this.container.setApplicationEventPublisher(event -> {
 				if (event instanceof ConsumerPausedEvent) {

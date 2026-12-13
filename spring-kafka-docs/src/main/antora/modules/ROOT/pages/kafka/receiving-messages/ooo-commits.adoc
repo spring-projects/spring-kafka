@@ -22,9 +22,21 @@ Choose a limit of at least `max.poll.records`; the default limit of zero retains
 For example, with a limit of two and `max.poll.records=1`, the listener can receive record B while A in the same partition is still running.
 Acknowledging B frees neither slot until A is acknowledged and the consumer commits past both.
 Other partitions can advance their own committed offsets independently.
+The limit is shared across partitions, so one blocked partition can eventually pause delivery for the entire consumer.
 A user-requested pause still requires a user-requested resume.
 
-Use this option with a non-transactional record listener, `asyncAcks=true`, a manual acknowledgment mode, synchronous commits, and an explicit `CommonContainerStoppingErrorHandler`.
+Use this option with a non-transactional record listener that can acknowledge deliveries, `asyncAcks=true`, a manual acknowledgment mode, synchronous commits, and an explicit `CommonContainerStoppingErrorHandler`.
+For example, a consumer with `max.poll.records=500` can retain up to 1000 uncommitted records with these settings.
+
+[source,java]
+----
+ContainerProperties properties = factory.getContainerProperties();
+properties.setAckMode(ContainerProperties.AckMode.MANUAL);
+properties.setAsyncAcks(true);
+properties.setAsyncAcksMaxInFlight(1000);
+factory.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+----
+
 Auto-commit, `fixTxOffsets`, and listener seeks are unsupported.
 A custom offset metadata provider must preserve the supplied offset.
 Do not reposition or commit the raw consumer in application callbacks.

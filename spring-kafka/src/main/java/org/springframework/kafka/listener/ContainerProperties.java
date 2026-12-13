@@ -1049,7 +1049,7 @@ public class ContainerProperties extends ConsumerProperties {
 	 * Return the maximum number of uncommitted records across polls for each
 	 * consumer, or zero for the per-poll acknowledgment barrier.
 	 * @return the window size.
-	 * @since 4.2.1
+	 * @since 4.2.2
 	 */
 	public int getAsyncAcksMaxInFlight() {
 		return this.asyncAcksMaxInFlight;
@@ -1057,10 +1057,11 @@ public class ContainerProperties extends ConsumerProperties {
 
 	/**
 	 * Bound cross-poll delivery until the broker confirms a contiguous commit.
-	 * A positive limit must accommodate at least one full poll. Requires manual
-	 * async acknowledgments, synchronous commits and a stopping error handler.
+	 * A positive limit must accommodate at least one full poll. Requires an
+	 * acknowledging record listener, manual async acknowledgments, synchronous
+	 * commits and a {@link CommonContainerStoppingErrorHandler}.
 	 * @param maxInFlight the record limit per consumer; zero disables the window.
-	 * @since 4.2.1
+	 * @since 4.2.2
 	 * @see #setAsyncAcks(boolean)
 	 */
 	public void setAsyncAcksMaxInFlight(int maxInFlight) {
