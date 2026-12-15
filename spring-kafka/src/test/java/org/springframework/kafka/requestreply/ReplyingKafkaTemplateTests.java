@@ -15,6 +15,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -42,6 +43,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.record.TimestampType;
 import org.apache.kafka.common.serialization.Deserializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
@@ -112,6 +114,7 @@ import static org.mockito.Mockito.verify;
  * @author Minju Kim
  * @author Mohit Gupta
  * @author WooSeung Kim
+ * @author Yingzi Zhang
  *
  * @since 2.1.3
  *
@@ -789,6 +792,34 @@ public class ReplyingKafkaTemplateTests {
 			assertThat(second.get(10, TimeUnit.SECONDS)).isNotNull();
 			assertThat(KafkaTestUtils.getPropertyValue(template, "pending", Map.class)).isEmpty();
 			verify(consumer).commitSync(Map.of(new TopicPartition("replies", 0), new OffsetAndMetadata(5)),
+					Duration.ofSeconds(30));
+		}
+		finally {
+			template.stop();
+			template.destroy();
+		}
+	}
+
+	@SuppressWarnings({ "rawtypes", "unchecked" })
+	@Test
+	void aggregateCommitKeepsTheLeaderEpochOfTheLastReply() throws Exception {
+		AtomicReference<byte[]> correlation = new AtomicReference<>();
+		AggregatingReplyingKafkaTemplate template = mockAggregatingTemplate(correlation, new AtomicReference<>(), 2);
+		try {
+			RequestReplyFuture future = template.sendAndReceive(new ProducerRecord("requests", null, "request"));
+			List<ConsumerRecord> records = new ArrayList<>();
+			// the partition leader changes between the two replies
+			for (int leaderEpoch : List.of(6, 7)) {
+				Headers headers = new RecordHeaders();
+				headers.add(new RecordHeader(KafkaHeaders.CORRELATION_ID, correlation.get()));
+				records.add(new ConsumerRecord("replies", 0, records.size() + 3L, 0L, TimestampType.CREATE_TIME, 0, 0,
+						null, "reply", headers, Optional.of(leaderEpoch)));
+			}
+			Consumer consumer = mock();
+			template.onMessage(records, consumer);
+			assertThat(future.get(10, TimeUnit.SECONDS)).isNotNull();
+			verify(consumer).commitSync(
+					Map.of(new TopicPartition("replies", 0), new OffsetAndMetadata(5, Optional.of(7), "")),
 					Duration.ofSeconds(30));
 		}
 		finally {
