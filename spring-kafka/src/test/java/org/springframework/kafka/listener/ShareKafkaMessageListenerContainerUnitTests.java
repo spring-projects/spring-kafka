@@ -105,6 +105,7 @@ import static org.mockito.Mockito.verify;
  * @author João Guilherme Andrade Santos Jacinto
  * @author Tanishq Choudhary
  * @author Karan Kumar Ratra
+ * @author Yingzi Zhang
  *
  * @since 4.0
  */
@@ -546,6 +547,25 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 
 		assertThat(container.getContainerProperties().getKafkaConsumerProperties())
 				.containsEntry(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "42");
+	}
+
+	@Test
+	void factoryShouldKeepFactoryGroupIdAndClientIdWhenEndpointValuesAreEmpty() {
+		ShareKafkaListenerContainerFactory<String, String> factory =
+				new ShareKafkaListenerContainerFactory<>(shareConsumerFactory);
+		factory.getContainerProperties().setGroupId("factory-group");
+		factory.getContainerProperties().setClientId("factory-client");
+		KafkaListenerEndpoint endpoint = mock(KafkaListenerEndpoint.class);
+		given(endpoint.getTopics()).willReturn(List.of("test-topic"));
+		given(endpoint.getConcurrency()).willReturn(null);
+		// @KafkaListener without a clientIdPrefix resolves it to an empty String
+		given(endpoint.getGroupId()).willReturn("");
+		given(endpoint.getClientIdPrefix()).willReturn("");
+
+		ShareKafkaMessageListenerContainer<String, String> container = factory.createListenerContainer(endpoint);
+
+		assertThat(container.getContainerProperties().getGroupId()).isEqualTo("factory-group");
+		assertThat(container.getContainerProperties().getClientId()).isEqualTo("factory-client");
 	}
 
 	@Test
