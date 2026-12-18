@@ -18,6 +18,8 @@ import org.apache.kafka.common.Node;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.errors.InvalidReplicaAssignmentException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.util.StringUtils;
@@ -44,6 +46,8 @@ public class EmbeddedKafkaKraftBrokerTests {
 	}
 
 	@Test
+	@DisabledOnOs(value = OS.WINDOWS,
+			disabledReason = "Kafka keeps KRaft log files open after shutdown on Windows, so they cannot be deleted")
 	void baseDirectoryIsOwnedByBrokerAndDeletedOnDestroy() {
 		EmbeddedKafkaKraftBroker kafka = new EmbeddedKafkaKraftBroker(1, 1);
 		kafka.afterPropertiesSet();
