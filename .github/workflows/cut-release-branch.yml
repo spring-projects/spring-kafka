@@ -12,7 +12,6 @@ on:
 
 jobs:
   cut-release-branch:
-    if: vars.COMMERCIAL
     permissions:
       contents: write
 
