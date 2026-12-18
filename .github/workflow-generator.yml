@@ -4,6 +4,8 @@ workflow:
       java:
         versions:
           primary: 25
+      maven-central:
+        mirror: true
     workflows:
       release-train:
         join:
@@ -16,9 +18,7 @@ workflow:
           env:
             ARTIFACTORY_USERNAME: secrets.COMMERCIAL_ARTIFACTORY_USERNAME
             ARTIFACTORY_PASSWORD: secrets.COMMERCIAL_ARTIFACTORY_PASSWORD
-            COMMERCIAL: vars.COMMERCIAL
         test:
           env:
             ARTIFACTORY_USERNAME: secrets.COMMERCIAL_ARTIFACTORY_USERNAME
             ARTIFACTORY_PASSWORD: secrets.COMMERCIAL_ARTIFACTORY_PASSWORD
-            COMMERCIAL: vars.COMMERCIAL

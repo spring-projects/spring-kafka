@@ -16,3 +16,5 @@ jobs:
     with:
       mergeArguments: --auto --squash
       autoMergeSnapshots: true
+    secrets:
+      GH_ACTIONS_REPO_TOKEN: ${{ secrets.GH_ACTIONS_REPO_TOKEN }}

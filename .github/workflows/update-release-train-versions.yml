@@ -10,7 +10,6 @@ on:
 
 jobs:
   update-release-train-versions:
-    if: vars.COMMERCIAL
     uses: spring-io/spring-github-workflows/.github/workflows/spring-update-release-train-versions.yml@main
     with:
       release-train: ${{ inputs.release-train }}
