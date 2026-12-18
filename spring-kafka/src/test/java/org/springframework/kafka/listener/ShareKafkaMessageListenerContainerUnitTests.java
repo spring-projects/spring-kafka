@@ -5,6 +5,7 @@
 
 package org.springframework.kafka.listener;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -44,11 +45,14 @@ import org.apache.kafka.common.record.TimestampType;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import reactor.core.publisher.Mono;
 
 import org.springframework.beans.DirectFieldAccessor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -64,10 +68,13 @@ import org.springframework.kafka.event.ConsumerStoppedEvent;
 import org.springframework.kafka.event.ConsumerStoppedEvent.Reason;
 import org.springframework.kafka.event.ShareConsumerStoppingEvent;
 import org.springframework.kafka.listener.ContainerProperties.ShareAckMode;
+import org.springframework.kafka.listener.adapter.HandlerAdapter;
+import org.springframework.kafka.listener.adapter.ShareRecordMessagingMessageListenerAdapter;
 import org.springframework.kafka.support.ShareAcknowledgment;
 import org.springframework.kafka.support.TopicPartitionOffset;
 import org.springframework.kafka.support.converter.RecordMessageConverter;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
+import org.springframework.messaging.handler.invocation.InvocableHandlerMethod;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -105,6 +112,7 @@ import static org.mockito.Mockito.verify;
  * @author João Guilherme Andrade Santos Jacinto
  * @author Tanishq Choudhary
  * @author Karan Kumar Ratra
+ * @author Hankyu Jang
  *
  * @since 4.0
  */
@@ -129,6 +137,30 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 				new ShareKafkaMessageListenerContainer<>(shareConsumerFactory, containerProperties);
 
 		assertThat(container.getContainerProperties().getShareAckMode()).isEqualTo(ShareAckMode.EXPLICIT);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "listenWithFuture", "listenWithMono" })
+	void shouldRejectAsyncReturnTypesInExplicitMode(String methodName) throws NoSuchMethodException {
+		Method method = getClass().getDeclaredMethod(methodName, String.class);
+		var adapter = new ShareRecordMessagingMessageListenerAdapter<String, String>(this, method, null);
+		adapter.setHandlerMethod(new HandlerAdapter(new InvocableHandlerMethod(this, method)));
+		ContainerProperties properties = new ContainerProperties("test-topic");
+		properties.setMessageListener(adapter);
+		var container = new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, properties);
+
+		assertThatIllegalStateException().isThrownBy(container::start)
+				.withMessageContaining("ShareAckMode.EXPLICIT")
+				.withMessageContaining("asynchronous");
+		verify(this.shareConsumerFactory, never()).createShareConsumer(any(), any(), any());
+	}
+
+	CompletableFuture<Void> listenWithFuture(String value) {
+		return new CompletableFuture<>();
+	}
+
+	Mono<Void> listenWithMono(String value) {
+		return Mono.empty();
 	}
 
 	@Test
