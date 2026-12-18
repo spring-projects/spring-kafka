@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build-snapshot:
-    uses: spring-io/spring-github-workflows/.github/workflows/spring-artifactory-gradle-snapshot.yml@main
+    uses: spring-io/spring-github-workflows/.github/workflows/spring-artifactory-gradle-snapshot.yml@d917e6ba6ef940d760ccf265566e79b3fe4d6ae6 # v8
     with:
       gradleTasks: ${{ github.event_name == 'schedule' && '--rerun-tasks' || '' }}
       artifactoryUrl: ${{ vars.COMMERCIAL && 'https://usw1.packages.broadcom.com' }}
