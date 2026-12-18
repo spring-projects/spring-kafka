@@ -39,11 +39,15 @@ import org.apache.kafka.common.TopicIdPartition;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.Uuid;
 import org.apache.kafka.common.errors.RecordDeserializationException;
+import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
+import org.apache.kafka.common.serialization.Deserializer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
@@ -67,6 +71,8 @@ import org.springframework.kafka.listener.ContainerProperties.ShareAckMode;
 import org.springframework.kafka.support.ShareAcknowledgment;
 import org.springframework.kafka.support.TopicPartitionOffset;
 import org.springframework.kafka.support.converter.RecordMessageConverter;
+import org.springframework.kafka.support.serializer.DeserializationException;
+import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -105,6 +111,7 @@ import static org.mockito.Mockito.verify;
  * @author João Guilherme Andrade Santos Jacinto
  * @author Tanishq Choudhary
  * @author Karan Kumar Ratra
+ * @author Minsu Kim
  *
  * @since 4.0
  */
@@ -1721,6 +1728,211 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 		finally {
 			container.stop();
 		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "false,false,true", "false,true,true", "true,false,true", "true,true,true",
+			"false,false,false", "false,true,false", "true,false,false", "true,true,false" })
+	void nullKeyOrValueIsRecoveredOnlyWhenDeserializationFailed(boolean keyFailure, boolean autoRenew,
+			boolean malformed) {
+
+		Deserializer<String> delegate = mock();
+		if (malformed) {
+			given(delegate.deserialize(eq("test-topic"), any(Headers.class), any(byte[].class)))
+					.willThrow(new IllegalArgumentException("malformed record"));
+		}
+		ErrorHandlingDeserializer<String> deserializer = new ErrorHandlingDeserializer<>(delegate);
+		deserializer.setForKey(keyFailure);
+		Headers headers = new RecordHeaders();
+		assertThat(deserializer.deserialize("test-topic", headers, new byte[] {1})).isNull();
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, 0L,
+				TimestampType.CREATE_TIME, 1, 1, keyFailure ? null : "key", keyFailure ? "value" : null,
+				headers, Optional.empty());
+		ShareConsumerRecordRecoverer recoverer = mock();
+		if (malformed) {
+			given(recoverer.recover(eq(record), any())).willReturn(AcknowledgeType.RELEASE);
+		}
+		ShareConsumer<String, String> consumer = mock();
+		given(this.shareConsumerFactory.createShareConsumer(any(), any(), any())).willReturn(consumer);
+		AtomicBoolean firstPoll = new AtomicBoolean(true);
+		given(consumer.poll(any())).willAnswer(invocation -> {
+			if (firstPoll.compareAndSet(true, false)) {
+				return new ConsumerRecords<>(Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+			}
+			Thread.sleep(50);
+			return ConsumerRecords.empty();
+		});
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		containerProperties.setShareAutoRenewLocks(autoRenew);
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties);
+		container.setShareConsumerRecordRecoverer(recoverer);
+
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> verify(consumer).acknowledge(record,
+					malformed ? AcknowledgeType.RELEASE : AcknowledgeType.ACCEPT));
+		}
+		finally {
+			container.stop();
+			deserializer.close();
+		}
+		if (malformed) {
+			verify(this.messageListener, never()).onMessage(any());
+			verify(recoverer).recover(eq(record), any(DeserializationException.class));
+			verify(consumer, never()).acknowledge(record, AcknowledgeType.ACCEPT);
+		}
+		else {
+			verify(this.messageListener).onMessage(record);
+			verify(recoverer, never()).recover(any(), any());
+		}
+	}
+
+	@Test
+	void keyAndValueDeserializationFailuresGoToRecovererWithValueFailure() {
+		ConsumerRecord<String, String> record = failedRecord(true, true);
+		ShareConsumerRecordRecoverer recoverer = mock();
+		given(recoverer.recover(eq(record), any())).willReturn(AcknowledgeType.RELEASE);
+		ShareConsumer<String, String> consumer = consumerReturning(record);
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties);
+		container.setShareConsumerRecordRecoverer(recoverer);
+
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10))
+					.untilAsserted(() -> verify(consumer).acknowledge(record, AcknowledgeType.RELEASE));
+		}
+		finally {
+			container.stop();
+		}
+		ArgumentCaptor<Exception> exception = ArgumentCaptor.forClass(Exception.class);
+		verify(recoverer).recover(eq(record), exception.capture());
+		assertThat(exception.getValue()).isInstanceOf(DeserializationException.class);
+		assertThat(((DeserializationException) exception.getValue()).isKey()).isFalse();
+		verify(this.messageListener, never()).onMessage(any());
+	}
+
+	@Test
+	void implicitModeCallsRecovererForDeserializationFailureWithoutExplicitAck() {
+		ConsumerRecord<String, String> record = failedRecord(false, true);
+		ShareConsumerRecordRecoverer recoverer = mock();
+		given(recoverer.recover(eq(record), any())).willReturn(AcknowledgeType.REJECT);
+		ShareConsumer<String, String> consumer = consumerReturning(record);
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		containerProperties.setShareAckMode(ShareAckMode.IMPLICIT);
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties);
+		container.setShareConsumerRecordRecoverer(recoverer);
+
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10))
+					.untilAsserted(() -> verify(recoverer).recover(eq(record), any(DeserializationException.class)));
+		}
+		finally {
+			container.stop();
+		}
+		verify(this.messageListener, never()).onMessage(any());
+		verify(consumer, never()).acknowledge(eq(record), any(AcknowledgeType.class));
+	}
+
+	@Test
+	void manualModeRoutesDeserializationFailureToRecovererWithoutInvokingListener() {
+		ConsumerRecord<String, String> record = failedRecord(false, true);
+		ShareConsumerRecordRecoverer recoverer = mock();
+		given(recoverer.recover(eq(record), any())).willReturn(AcknowledgeType.RELEASE);
+		ShareConsumer<String, String> consumer = consumerReturning(record);
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setShareAckMode(ShareAckMode.MANUAL);
+		containerProperties.setMessageListener(this.ackListener);
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties);
+		container.setShareConsumerRecordRecoverer(recoverer);
+
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10))
+					.untilAsserted(() -> verify(consumer).acknowledge(record, AcknowledgeType.RELEASE));
+		}
+		finally {
+			container.stop();
+		}
+		verify(recoverer).recover(eq(record), any(DeserializationException.class));
+		verify(this.ackListener, never()).onShareRecord(any(), any(), any());
+	}
+
+	@Test
+	void failedDeserializationFunctionResultReachesListener() {
+		Deserializer<String> delegate = mock();
+		given(delegate.deserialize(eq("test-topic"), any(Headers.class), any(byte[].class)))
+				.willThrow(new IllegalArgumentException("malformed record"));
+		ErrorHandlingDeserializer<String> deserializer = new ErrorHandlingDeserializer<>(delegate);
+		deserializer.setFailedDeserializationFunction(info -> "fallback");
+		Headers headers = new RecordHeaders();
+		assertThat(deserializer.deserialize("test-topic", headers, new byte[] {1})).isEqualTo("fallback");
+		deserializer.close();
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("test-topic", 0, 0L, 0L,
+				TimestampType.CREATE_TIME, 1, 1, "key", "fallback", headers, Optional.empty());
+		ShareConsumerRecordRecoverer recoverer = mock();
+		ShareConsumer<String, String> consumer = consumerReturning(record);
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties);
+		container.setShareConsumerRecordRecoverer(recoverer);
+
+		container.start();
+		try {
+			await().atMost(Duration.ofSeconds(10))
+					.untilAsserted(() -> verify(consumer).acknowledge(record, AcknowledgeType.ACCEPT));
+		}
+		finally {
+			container.stop();
+		}
+		verify(this.messageListener).onMessage(record);
+		verify(recoverer, never()).recover(any(), any());
+	}
+
+	private ConsumerRecord<String, String> failedRecord(boolean keyFailure, boolean valueFailure) {
+		Headers headers = new RecordHeaders();
+		if (keyFailure) {
+			failDeserialization(headers, true);
+		}
+		if (valueFailure) {
+			failDeserialization(headers, false);
+		}
+		return new ConsumerRecord<>("test-topic", 0, 0L, 0L, TimestampType.CREATE_TIME, 1, 1,
+				keyFailure ? null : "key", valueFailure ? null : "value", headers, Optional.empty());
+	}
+
+	private void failDeserialization(Headers headers, boolean isKey) {
+		Deserializer<String> delegate = mock();
+		given(delegate.deserialize(eq("test-topic"), any(Headers.class), any(byte[].class)))
+				.willThrow(new IllegalArgumentException("malformed record"));
+		ErrorHandlingDeserializer<String> deserializer = new ErrorHandlingDeserializer<>(delegate);
+		deserializer.setForKey(isKey);
+		assertThat(deserializer.deserialize("test-topic", headers, new byte[] {1})).isNull();
+		deserializer.close();
+	}
+
+	private ShareConsumer<String, String> consumerReturning(ConsumerRecord<String, String> record) {
+		ShareConsumer<String, String> consumer = mock();
+		given(this.shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of());
+		given(this.shareConsumerFactory.createShareConsumer(any(), any(), any())).willReturn(consumer);
+		AtomicBoolean firstPoll = new AtomicBoolean(true);
+		given(consumer.poll(any())).willAnswer(invocation -> {
+			if (firstPoll.compareAndSet(true, false)) {
+				return new ConsumerRecords<>(Map.of(new TopicPartition("test-topic", 0), List.of(record)), Map.of());
+			}
+			Thread.sleep(50);
+			return ConsumerRecords.empty();
+		});
+		return consumer;
 	}
 
 	@Test
