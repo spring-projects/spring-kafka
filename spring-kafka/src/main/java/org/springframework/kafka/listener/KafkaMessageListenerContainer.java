@@ -899,6 +899,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		private boolean pausedForAsyncAcks;
 
+		private final @Nullable AsyncAckWindow asyncAckWindow;
+
 		private boolean receivedSome;
 
 		private @Nullable ConsumerRecords<K, V> remainingRecords;
@@ -952,7 +954,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			this.isManualImmediateAck = AckMode.MANUAL_IMMEDIATE.equals(this.ackMode);
 			this.isAnyManualAck = this.isManualAck || this.isManualImmediateAck;
 			this.isRecordAck = this.ackMode.equals(AckMode.RECORD);
-			boolean isOutOfCommit = this.isAnyManualAck && this.asyncReplies;
+			boolean isOutOfCommit = this.isAnyManualAck && this.asyncReplies
+					&& this.containerProperties.getAsyncAcksMaxInFlight() == 0;
 			this.offsetsInThisBatch = isOutOfCommit ? new ConcurrentHashMap<>() : null;
 			this.deferredOffsets = isOutOfCommit ? new ConcurrentHashMap<>() : null;
 
@@ -960,6 +963,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			Properties consumerProperties = propertiesFromConsumerPropertyOverrides();
 			checkGroupInstance(consumerProperties, KafkaMessageListenerContainer.this.consumerFactory);
 			this.autoCommit = determineAutoCommit(consumerProperties);
+			this.listenerType = listenerType;
+			this.asyncAckWindow = createAsyncAckWindow(listener, consumerProperties);
 			this.consumer =
 					KafkaMessageListenerContainer.this.consumerFactory.createConsumer(
 							this.consumerGroupId,
@@ -1020,7 +1025,6 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			else {
 				this.inFlightAsyncResults = null;
 			}
-			this.listenerType = listenerType;
 			this.isConsumerAwareListener = listenerType.equals(ListenerType.ACKNOWLEDGING_CONSUMER_AWARE)
 					|| listenerType.equals(ListenerType.CONSUMER_AWARE);
 			this.commonErrorHandler = determineCommonErrorHandler();
@@ -1092,6 +1096,30 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					this.isListenerAdapterObservationAware = true;
 				}
 			}
+		}
+
+		private @Nullable AsyncAckWindow createAsyncAckWindow(GenericMessageListener<?> listener, Properties overrides) {
+			int limit = this.containerProperties.getAsyncAcksMaxInFlight();
+			if (limit == 0) {
+				return null;
+			}
+			AckMode configured = this.containerProperties.getAckMode();
+			Assert.state(this.containerProperties.isAsyncAcks()
+							&& (configured == AckMode.MANUAL || configured == AckMode.MANUAL_IMMEDIATE),
+					"asyncAcksMaxInFlight requires asyncAcks and a manual AckMode");
+			Assert.state(!(listener instanceof BatchMessageListener) && this.transactionManager == null,
+					"asyncAcksMaxInFlight requires a non-transactional record listener");
+			Assert.state(this.listenerType == ListenerType.ACKNOWLEDGING
+							|| this.listenerType == ListenerType.ACKNOWLEDGING_CONSUMER_AWARE,
+					"asyncAcksMaxInFlight requires an acknowledging record listener");
+			Assert.state(this.syncCommits && !this.autoCommit && !this.fixTxOffsets,
+					"asyncAcksMaxInFlight requires synchronous manual commits without fixTxOffsets");
+			Assert.state(getCommonErrorHandler() instanceof CommonContainerStoppingErrorHandler,
+					"asyncAcksMaxInFlight requires a CommonContainerStoppingErrorHandler");
+			String key = ConsumerConfig.MAX_POLL_RECORDS_CONFIG;
+			Object effective = overrides.getOrDefault(key, KafkaMessageListenerContainer.this.consumerFactory
+					.getConfigurationProperties().getOrDefault(key, CONSUMER_CONFIG_DEFAULTS.get(key)));
+			return new AsyncAckWindow(limit, Integer.parseInt(Objects.requireNonNull(effective).toString()));
 		}
 
 		private AckMode determineAckMode() {
@@ -1931,6 +1959,10 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		}
 
 		private synchronized void captureOffsets(ConsumerRecords<K, V> records) {
+			if (this.asyncAckWindow != null) {
+				this.asyncAckWindow.capture(records);
+				return;
+			}
 			if (this.offsetsInThisBatch != null && records.count() > 0) {
 				this.offsetsInThisBatch.clear();
 				Objects.requireNonNull(this.deferredOffsets).clear();
@@ -2027,14 +2059,20 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			}
 		}
 
+		private boolean pauseForAsyncAcks() {
+			return this.asyncAckWindow != null ? !this.asyncAckWindow.canPoll()
+					: !ObjectUtils.isEmpty(this.offsetsInThisBatch);
+		}
+
 		private void doPauseConsumerIfNecessary() {
 			if (!this.pausedForNack.isEmpty()) {
 				this.logger.debug("Still paused for nack sleep");
 				return;
 			}
-			if (this.offsetsInThisBatch != null && !this.offsetsInThisBatch.isEmpty() && !this.pausedForAsyncAcks) {
+			if (pauseForAsyncAcks() && !this.pausedForAsyncAcks) {
 				this.pausedForAsyncAcks = true;
-				this.logger.debug(() -> "Pausing for incomplete async acks: " + this.offsetsInThisBatch);
+				this.logger.debug(() -> this.asyncAckWindow != null ? "Insufficient space for another poll"
+						: "Pausing for incomplete async acks: " + this.offsetsInThisBatch);
 			}
 			if (!this.consumerPaused && (isPauseRequested() || this.pausedForAsyncAcks)
 					|| this.pauseForPending) {
@@ -2073,7 +2111,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		}
 
 		private void doResumeConsumerIfNecessary() {
-			if (this.pausedForAsyncAcks && Objects.requireNonNull(this.offsetsInThisBatch).isEmpty()) {
+			if (this.pausedForAsyncAcks && !pauseForAsyncAcks()) {
 				this.pausedForAsyncAcks = false;
 				this.logger.debug("Resuming after manual async acks cleared");
 			}
@@ -2327,7 +2365,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		private void doAck(ConsumerRecord<K, V> cRecord) {
 			traceAck(cRecord);
-			if (this.offsetsInThisBatch != null) { // NOSONAR (sync)
+			if (this.asyncAckWindow != null || this.offsetsInThisBatch != null) { // NOSONAR (sync)
 				ackInOrder(cRecord);
 			}
 			else {
@@ -2398,6 +2436,10 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		}
 
 		private synchronized void ackInOrder(ConsumerRecord<K, V> cRecord) {
+			if (this.asyncAckWindow != null) {
+				ackWindowTicket(this.asyncAckWindow.ticket(cRecord));
+				return;
+			}
 			TopicPartition part = new TopicPartition(cRecord.topic(), cRecord.partition());
 			List<Long> offs = Objects.requireNonNull(this.offsetsInThisBatch).get(part);
 			if (!ObjectUtils.isEmpty(offs)) {
@@ -3100,7 +3142,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				if (cRecord == null) {
 					this.logger.debug(() -> "RecordInterceptor returned null, skipping: "
 							+ KafkaUtils.format(recordArg));
-					if (this.offsetsInThisBatch != null) { // NOSONAR (sync)
+					if (this.asyncAckWindow != null || this.offsetsInThisBatch != null) { // NOSONAR (sync)
 						ackInOrder(recordArg);
 					}
 					else {
@@ -3258,7 +3300,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				if (this.remainingRecords == null
 						|| !cRecord.equals(this.remainingRecords.iterator().next())) {
 
-					if (this.offsetsInThisBatch != null) { // NOSONAR (sync)
+					if (this.asyncAckWindow != null || this.offsetsInThisBatch != null) { // NOSONAR (sync)
 						ackInOrder(cRecord);
 					}
 					else {
@@ -3315,7 +3357,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			if (cRecord == null) {
 				this.logger.debug(() -> "RecordInterceptor returned null, skipping: "
 						+ KafkaUtils.format(recordArg));
-				if (this.offsetsInThisBatch != null) { // NOSONAR (sync)
+				if (this.asyncAckWindow != null || this.offsetsInThisBatch != null) { // NOSONAR (sync)
 					ackInOrder(recordArg);
 				}
 			}
@@ -3560,7 +3602,43 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			}
 		}
 
+		private void ackWindowTicket(AsyncAckWindow.Ticket ticket) {
+			if (!ticket.acknowledge()) {
+				return;
+			}
+			if (Thread.currentThread() == this.consumerThread) {
+				if (this.isManualImmediateAck) {
+					commitAckWindow(Objects.requireNonNull(this.asyncAckWindow));
+				}
+			}
+			else if (isRunning()) {
+				wakeIfNecessary();
+			}
+		}
+
+		private void commitAckWindow(AsyncAckWindow window) {
+			Map<TopicPartition, OffsetAndMetadata> commits = window.committable();
+			if (!commits.isEmpty()) {
+				commits.replaceAll((tp, next) -> {
+					OffsetAndMetadata provided = createOffsetAndMetadata(next.offset(), next.leaderEpoch());
+					Assert.state(provided.offset() == next.offset(),
+							"OffsetAndMetadataProvider must preserve offsets with asyncAcksMaxInFlight");
+					return provided;
+				});
+				try {
+					commitSync(commits);
+				}
+				catch (WakeupException ex) {
+					this.logger.debug(ex, "Interrupted async acknowledgment commit; retaining the prefix");
+				}
+			}
+		}
+
 		private void processCommits() {
+			if (this.asyncAckWindow != null) {
+				commitAckWindow(this.asyncAckWindow);
+				return;
+			}
 			this.count += this.acks.size();
 			handleAcks();
 			if (this.isCountAck) {
@@ -3859,6 +3937,9 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		private void doCommitSync(Map<TopicPartition, OffsetAndMetadata> commits, int retries) {
 			try {
 				this.consumer.commitSync(commits, this.syncCommitTimeout);
+				if (this.asyncAckWindow != null) {
+					this.asyncAckWindow.committed(commits);
+				}
 				if (this.fixTxOffsets) {
 					this.lastCommits.putAll(commits);
 				}
@@ -3931,23 +4012,31 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			result.whenComplete((r, t) -> inFlight.remove(result));
 		}
 
+		private void assertSeeksSupported() {
+			Assert.state(this.asyncAckWindow == null, "Listener seeks are not supported with asyncAcksMaxInFlight");
+		}
+
 		@Override
 		public void seek(String topic, int partition, long offset) {
+			assertSeeksSupported();
 			this.seeks.add(new TopicPartitionOffset(topic, partition, offset));
 		}
 
 		@Override
 		public void seek(String topic, int partition, Function<Long, Long> offsetComputeFunction) {
+			assertSeeksSupported();
 			this.seeks.add(new TopicPartitionOffset(topic, partition, offsetComputeFunction));
 		}
 
 		@Override
 		public void seekToBeginning(String topic, int partition) {
+			assertSeeksSupported();
 			this.seeks.add(new TopicPartitionOffset(topic, partition, SeekPosition.BEGINNING));
 		}
 
 		@Override
 		public void seekToBeginning(Collection<TopicPartition> partitions) {
+			assertSeeksSupported();
 			this.seeks.addAll(partitions.stream()
 					.map(tp -> new TopicPartitionOffset(tp.topic(), tp.partition(), SeekPosition.BEGINNING))
 					.toList());
@@ -3955,11 +4044,13 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		@Override
 		public void seekToEnd(String topic, int partition) {
+			assertSeeksSupported();
 			this.seeks.add(new TopicPartitionOffset(topic, partition, SeekPosition.END));
 		}
 
 		@Override
 		public void seekToEnd(Collection<TopicPartition> partitions) {
+			assertSeeksSupported();
 			this.seeks.addAll(partitions.stream()
 					.map(tp -> new TopicPartitionOffset(tp.topic(), tp.partition(), SeekPosition.END))
 					.toList());
@@ -3967,6 +4058,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		@Override
 		public void seekRelative(String topic, int partition, long offset, boolean toCurrent) {
+			assertSeeksSupported();
 			if (toCurrent) {
 				this.seeks.add(new TopicPartitionOffset(topic, partition, offset, true));
 			}
@@ -3980,11 +4072,13 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		@Override
 		public void seekToTimestamp(String topic, int partition, long timestamp) {
+			assertSeeksSupported();
 			this.seeks.add(new TopicPartitionOffset(topic, partition, timestamp, SeekPosition.TIMESTAMP));
 		}
 
 		@Override
 		public void seekToTimestamp(Collection<TopicPartition> topicParts, long timestamp) {
+			assertSeeksSupported();
 			topicParts.forEach(tp -> seekToTimestamp(tp.topic(), tp.partition(), timestamp));
 		}
 
@@ -4022,16 +4116,25 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			// A reassignment can deliver the same offsets again; retain the identity of this poll.
 			private final @Nullable List<Long> offsets;
 
+			private final AsyncAckWindow.@Nullable Ticket ticket;
+
 			private volatile boolean acked;
 
 			ConsumerAcknowledgment(ConsumerRecord<K, V> cRecord) {
 				this.cRecord = cRecord;
+				this.ticket = ListenerConsumer.this.asyncAckWindow == null ? null
+						: ListenerConsumer.this.asyncAckWindow.ticket(cRecord);
 				this.offsets = ListenerConsumer.this.offsetsInThisBatch == null ? null
 						: ListenerConsumer.this.offsetsInThisBatch.get(new TopicPartition(cRecord.topic(), cRecord.partition()));
 			}
 
 			@Override
 			public void acknowledge() {
+				if (this.ticket != null) {
+					// A synchronous commit on the consumer thread must not block other tickets.
+					ackWindowTicket(this.ticket);
+					return;
+				}
 				synchronized (ListenerConsumer.this) {
 					if (!this.acked) {
 						Map<TopicPartition, List<Long>> currentOffsets = ListenerConsumer.this.offsetsInThisBatch;
@@ -4230,6 +4333,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				partitions.forEach(ListenerConsumer.this.savedPositions::remove);
 				partitions.forEach(ListenerConsumer.this.lastPollNextOffsets::remove);
 				partitions.forEach(ListenerConsumer.this.asyncRetryOffsets::remove);
+				discardAckWindow(partitions);
 				synchronized (ListenerConsumer.this) {
 					Map<TopicPartition, List<Long>> pendingOffsets = ListenerConsumer.this.offsetsInThisBatch;
 					if (pendingOffsets != null) {
@@ -4246,6 +4350,13 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 							ListenerConsumer.this.consumerPaused = false;
 						}
 					}
+				}
+			}
+
+			private void discardAckWindow(Collection<TopicPartition> partitions) {
+				if (ListenerConsumer.this.asyncAckWindow != null) {
+					ListenerConsumer.this.asyncAckWindow.discard(partitions);
+					partitions.forEach(ListenerConsumer.this.commitsDuringRebalance::remove);
 				}
 			}
 
@@ -4299,7 +4410,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			private void repauseIfNeeded(Collection<TopicPartition> partitions) {
 				boolean pending = false;
 				synchronized (ListenerConsumer.this) {
-					if (!ObjectUtils.isEmpty(ListenerConsumer.this.offsetsInThisBatch)) {
+					if (pauseForAsyncAcks()) {
 						pending = true;
 					}
 				}
@@ -4416,6 +4527,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 							+ partitions);
 					return;
 				}
+				discardAckWindow(lost);
 				if (this.consumerAwareListener != null) {
 					this.consumerAwareListener.onPartitionsLost(ListenerConsumer.this.consumer, lost);
 				}
@@ -4451,11 +4563,13 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			@Override
 			public void seek(String topic, int partition, long offset) {
+				assertSeeksSupported();
 				ListenerConsumer.this.consumer.seek(new TopicPartition(topic, partition), offset);
 			}
 
 			@Override
 			public void seek(String topic, int partition, Function<Long, Long> offsetComputeFunction) {
+				assertSeeksSupported();
 				ListenerConsumer.this.consumer.seek(new TopicPartition(topic, partition),
 						offsetComputeFunction.apply(
 								ListenerConsumer.this.consumer.position(new TopicPartition(topic, partition))));
@@ -4463,28 +4577,33 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			@Override
 			public void seekToBeginning(String topic, int partition) {
+				assertSeeksSupported();
 				ListenerConsumer.this.consumer.seekToBeginning(
 						Collections.singletonList(new TopicPartition(topic, partition)));
 			}
 
 			@Override
 			public void seekToBeginning(Collection<TopicPartition> partitions) {
+				assertSeeksSupported();
 				ListenerConsumer.this.consumer.seekToBeginning(partitions);
 			}
 
 			@Override
 			public void seekToEnd(String topic, int partition) {
+				assertSeeksSupported();
 				ListenerConsumer.this.consumer.seekToEnd(
 						Collections.singletonList(new TopicPartition(topic, partition)));
 			}
 
 			@Override
 			public void seekToEnd(Collection<TopicPartition> partitions) {
+				assertSeeksSupported();
 				ListenerConsumer.this.consumer.seekToEnd(partitions);
 			}
 
 			@Override
 			public void seekRelative(String topic, int partition, long offset, boolean toCurrent) {
+				assertSeeksSupported();
 				TopicPartition topicPart = new TopicPartition(topic, partition);
 				Long whereTo = null;
 				Consumer<K, V> consumerToSeek = ListenerConsumer.this.consumer;
@@ -4501,6 +4620,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			@Override
 			public void seekToTimestamp(String topic, int partition, long timestamp) {
+				assertSeeksSupported();
 				Consumer<K, V> consumerToSeek = ListenerConsumer.this.consumer;
 				Map<TopicPartition, OffsetAndTimestamp> offsetsForTimes = consumerToSeek.offsetsForTimes(
 						Collections.singletonMap(new TopicPartition(topic, partition), timestamp));
@@ -4513,6 +4633,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			@Override
 			public void seekToTimestamp(Collection<TopicPartition> topicParts, long timestamp) {
+				assertSeeksSupported();
 				Consumer<K, V> consumerToSeek = ListenerConsumer.this.consumer;
 				Map<TopicPartition, Long> map = topicParts.stream()
 						.collect(Collectors.toMap(tp -> tp, tp -> timestamp));

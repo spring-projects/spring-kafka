@@ -329,6 +329,8 @@ public class ContainerProperties extends ConsumerProperties {
 
 	private boolean asyncAcks;
 
+	private int asyncAcksMaxInFlight;
+
 	private boolean awaitAsyncResultsOnStop;
 
 	private boolean pauseImmediate;
@@ -1044,6 +1046,30 @@ public class ContainerProperties extends ConsumerProperties {
 	}
 
 	/**
+	 * Return the maximum number of uncommitted records across polls for each
+	 * consumer, or zero for the per-poll acknowledgment barrier.
+	 * @return the window size.
+	 * @since 4.2.2
+	 */
+	public int getAsyncAcksMaxInFlight() {
+		return this.asyncAcksMaxInFlight;
+	}
+
+	/**
+	 * Bound cross-poll delivery until the broker confirms a contiguous commit.
+	 * A positive limit must accommodate at least one full poll. Requires an
+	 * acknowledging record listener, manual async acknowledgments, synchronous
+	 * commits and a {@link CommonContainerStoppingErrorHandler}.
+	 * @param maxInFlight the record limit per consumer; zero disables the window.
+	 * @since 4.2.2
+	 * @see #setAsyncAcks(boolean)
+	 */
+	public void setAsyncAcksMaxInFlight(int maxInFlight) {
+		Assert.isTrue(maxInFlight >= 0, "asyncAcksMaxInFlight must not be negative");
+		this.asyncAcksMaxInFlight = maxInFlight;
+	}
+
+	/**
 	 * When true, the container waits for in-flight asynchronous listener results
 	 * ({@code CompletableFuture}, {@code Mono} or Kotlin suspend functions) to complete
 	 * when it is stopped, bounded by the {@link #setShutdownTimeout(long) shutdownTimeout}.
@@ -1373,6 +1399,9 @@ public class ContainerProperties extends ConsumerProperties {
 		appendProperty(sb, "stopImmediate", this.stopImmediate);
 		appendProperty(sb, "stopContainerWhenFenced", this.stopContainerWhenFenced);
 		appendProperty(sb, "asyncAcks", this.asyncAcks);
+		if (this.asyncAcksMaxInFlight > 0) {
+			appendProperty(sb, "asyncAcksMaxInFlight", this.asyncAcksMaxInFlight);
+		}
 		appendProperty(sb, "awaitAsyncResultsOnStop", this.awaitAsyncResultsOnStop);
 		appendProperty(sb, "syncShareCommits", this.syncShareCommits);
 		appendProperty(sb, "shareAutoRenewLocks", this.shareAutoRenewLocks);
