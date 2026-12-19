@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * @author Gary Russell
@@ -38,6 +39,45 @@ import static org.mockito.Mockito.verify;
  *
  */
 public class DelegatingByTopicSerializationTests {
+
+	@Test
+	void configureSerializerAfterRemovingDelegate() {
+		Pattern pattern = Pattern.compile("orders");
+		IntegerSerializer original = new IntegerSerializer();
+		DelegatingByTopicSerializer serializer = new DelegatingByTopicSerializer(
+				Map.of(pattern, original), new ByteArraySerializer());
+
+		assertThat(serializer.removeDelegate(pattern)).isSameAs(original);
+		serializer.configure(Map.of(DelegatingByTopicSerializer.VALUE_SERIALIZATION_TOPIC_CONFIG,
+				"orders:" + StringSerializer.class.getName()), false);
+		assertThat(serializer.serialize("orders", "order")).isEqualTo("order".getBytes(StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void retainDuplicateCheckWhileAnotherDelegateUsesThePattern() {
+		Pattern pattern = Pattern.compile("orders");
+		DelegatingByTopicSerializer serializer = new DelegatingByTopicSerializer(
+				Map.of(pattern, new IntegerSerializer()), new ByteArraySerializer());
+		serializer.addDelegate(Pattern.compile("orders"), new StringSerializer());
+		serializer.removeDelegate(pattern);
+
+		IntegerSerializer duplicate = spy(new IntegerSerializer());
+		serializer.configure(Map.of(DelegatingByTopicSerializer.VALUE_SERIALIZATION_TOPIC_CONFIG,
+				Map.of("orders", duplicate)), false);
+		verifyNoInteractions(duplicate);
+	}
+
+	@Test
+	void configureDeserializerAfterRemovingDelegate() {
+		Pattern pattern = Pattern.compile("orders");
+		DelegatingByTopicDeserializer deserializer = new DelegatingByTopicDeserializer(
+				Map.of(pattern, new IntegerDeserializer()), new ByteArrayDeserializer());
+
+		deserializer.removeDelegate(pattern);
+		deserializer.configure(Map.of(DelegatingByTopicDeserializer.VALUE_SERIALIZATION_TOPIC_CONFIG,
+				Map.of("orders", new StringDeserializer())), false);
+		assertThat(deserializer.deserialize("orders", "order".getBytes(StandardCharsets.UTF_8))).isEqualTo("order");
+	}
 
 	@Test
 	void testWithMapConfig() {
