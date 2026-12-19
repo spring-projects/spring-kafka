@@ -159,6 +159,9 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 
 	private @Nullable BiConsumer<ConsumerRecord<K, V>, RuntimeException> asyncRetryCallback;
 
+	private final Map<Consumer<?, ?>, BiConsumer<ConsumerRecord<K, V>, RuntimeException>> asyncRetryCallbacks =
+			new ConcurrentHashMap<>();
+
 	private final Map<Consumer<?, ?>, java.util.function.Consumer<CompletableFuture<Void>>> asyncResultCallbacks =
 			new ConcurrentHashMap<>();
 
@@ -336,6 +339,27 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 			@Nullable BiConsumer<ConsumerRecord<K, V>, RuntimeException> asyncRetryCallback) {
 
 		this.asyncRetryCallback = asyncRetryCallback;
+	}
+
+	/**
+	 * Register the retry handler for a child consumer.
+	 * @param consumer the owning consumer.
+	 * @param callback the retry callback.
+	 * @since 4.2.1
+	 */
+	public void addCallbackForAsyncFailure(Consumer<?, ?> consumer,
+			BiConsumer<ConsumerRecord<K, V>, RuntimeException> callback) {
+
+		this.asyncRetryCallbacks.put(consumer, callback);
+	}
+
+	/**
+	 * Remove a stopped consumer's retry handler.
+	 * @param consumer the stopped consumer.
+	 * @since 4.2.1
+	 */
+	public void removeCallbackForAsyncFailure(Consumer<?, ?> consumer) {
+		this.asyncRetryCallbacks.remove(consumer);
 	}
 
 	/**
@@ -844,10 +868,15 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 		}
 		catch (Throwable ex) {
 			acknowledge(acknowledgment);
-			if (canAsyncRetry(request, ex) && this.asyncRetryCallback != null) {
+			BiConsumer<ConsumerRecord<K, V>, RuntimeException> callback =
+					consumer == null ? null : this.asyncRetryCallbacks.get(consumer);
+			if (callback == null) {
+				callback = this.asyncRetryCallback;
+			}
+			if (canAsyncRetry(request, ex) && callback != null) {
 				@SuppressWarnings("unchecked")
 				ConsumerRecord<K, V> record = (ConsumerRecord<K, V>) request;
-				this.asyncRetryCallback.accept(record, (RuntimeException) ex);
+				callback.accept(record, (RuntimeException) ex);
 			}
 			else {
 				this.logger.error(ex, () -> "Future, Mono, or suspend function was completed with an exception for " + source);
