@@ -85,21 +85,23 @@ public final class KafkaStreamBrancher<K, V> {
 	 * @throws IllegalStateException if number of predicates doesn't match number of consumers
 	 */
 	public KStream<K, V> onTopOf(KStream<K, V> stream) {
+		List<Predicate<? super K, ? super V>> predicates = new ArrayList<>(this.predicateList);
+		List<Consumer<? super KStream<K, V>>> consumers = new ArrayList<>(this.consumerList);
 		if (this.defaultConsumer != null) {
-			this.predicateList.add((k, v) -> true);
-			this.consumerList.add(this.defaultConsumer);
+			predicates.add((k, v) -> true);
+			consumers.add(this.defaultConsumer);
 		}
 		// Validate predicate and consumer lists match
-		if (this.predicateList.size() != this.consumerList.size()) {
-			throw new IllegalStateException("Number of predicates (" + this.predicateList.size() +
-					") must match number of consumers (" + this.consumerList.size() + ")");
+		if (predicates.size() != consumers.size()) {
+			throw new IllegalStateException("Number of predicates (" + predicates.size() +
+					") must match number of consumers (" + consumers.size() + ")");
 		}
 
 		BranchedKStream<K, V> branchedKStream = stream.split();
-		Iterator<Consumer<? super KStream<K, V>>> consumerIterator = this.consumerList.iterator();
+		Iterator<Consumer<? super KStream<K, V>>> consumerIterator = consumers.iterator();
 
 		// Process each predicate-consumer pair
-		for (Predicate<? super K, ? super V> predicate : this.predicateList) {
+		for (Predicate<? super K, ? super V> predicate : predicates) {
 			branchedKStream = branchedKStream.branch(predicate,
 					Branched.withConsumer(adaptConsumer(consumerIterator.next())));
 		}
