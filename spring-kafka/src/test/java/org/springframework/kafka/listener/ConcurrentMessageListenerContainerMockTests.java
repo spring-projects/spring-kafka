@@ -26,6 +26,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import io.micrometer.observation.Observation;
+import org.aopalliance.intercept.MethodInterceptor;
+import org.aopalliance.intercept.MethodInvocation;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
@@ -42,12 +44,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import org.springframework.aop.Advisor;
+import org.springframework.aop.framework.Advised;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.beans.BeanUtils;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaResourceHolder;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.event.ConsumerFailedToStartEvent;
 import org.springframework.kafka.event.ConsumerStartedEvent;
 import org.springframework.kafka.event.ConsumerStartingEvent;
+import org.springframework.kafka.event.ConsumerStoppedEvent;
+import org.springframework.kafka.event.ConsumerStoppedEvent.Reason;
 import org.springframework.kafka.event.ListenerContainerIdleEvent;
 import org.springframework.kafka.listener.ContainerProperties.AckMode;
 import org.springframework.kafka.listener.ContainerProperties.AssignmentCommitOption;
@@ -1832,6 +1840,113 @@ public class ConcurrentMessageListenerContainerMockTests {
 		}
 		finally {
 			container.stop();
+		}
+	}
+
+	@Test
+	void copyContainerPropertiesWithSameAdviceChainDoesNotModifyAdvisedProxy() {
+		MethodInterceptor existingAdvice = MethodInvocation::proceed;
+		MethodInterceptor advice1 = MethodInvocation::proceed;
+		MethodInterceptor advice2 = MethodInvocation::proceed;
+
+		MessageListener<String, String> target = record -> {
+		};
+		ProxyFactory pf = new ProxyFactory(target);
+		pf.addAdvice(existingAdvice);
+		pf.addAdvice(advice1);
+		pf.addAdvice(advice2);
+		pf.setFrozen(true);
+
+		ContainerProperties source = new ContainerProperties("foo");
+		source.setMessageListener(pf.getProxy());
+		source.setAdviceChain(advice1, advice2);
+
+		ContainerProperties copy = new ContainerProperties("foo");
+		BeanUtils.copyProperties(source, copy, "topics", "topicPartitions", "topicPattern");
+
+		Advised advised = (Advised) copy.getMessageListener();
+		assertThat(advised).isNotNull();
+		assertThat(advised.getAdvisors())
+				.extracting(Advisor::getAdvice)
+				.containsExactly(existingAdvice, advice1, advice2);
+
+		ContainerProperties mutableProps = new ContainerProperties("foo");
+		mutableProps.setMessageListener(target);
+		mutableProps.setAdviceChain(advice1, advice2);
+		mutableProps.setAdviceChain(advice2, advice1);
+
+		Advised updated = (Advised) mutableProps.getMessageListener();
+		assertThat(updated).isNotNull();
+		assertThat(updated.getAdvisors())
+				.extracting(Advisor::getAdvice)
+				.containsExactly(advice2, advice1);
+	}
+
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	@Test
+	void concurrentStartupWithAdviceChainAndConsumerSeekAware() throws InterruptedException {
+		ConsumerFactory consumerFactory = mock(ConsumerFactory.class);
+		given(consumerFactory.createConsumer(anyString(), anyString(), anyString(),
+				eq(KafkaTestUtils.defaultPropertyOverrides()))).willAnswer(inv -> {
+			Consumer consumer = mock(Consumer.class);
+			given(consumer.poll(any())).willAnswer(pollInv -> {
+				Thread.sleep(10);
+				return new ConsumerRecords<>(Collections.emptyMap(), Map.of());
+			});
+			return consumer;
+		});
+
+		class SeekAwareListener implements MessageListener<String, String>, ConsumerSeekAware {
+
+			@Override
+			public void onMessage(ConsumerRecord<String, String> record) {
+			}
+
+		}
+
+		for (int i = 0; i < 30; i++) {
+			AtomicInteger seekRegistrations = new AtomicInteger();
+			ContainerProperties props = new ContainerProperties("foo");
+			props.setGroupId("grp");
+			props.setMissingTopicsFatal(false);
+			props.setMessageListener(new SeekAwareListener() {
+
+				@Override
+				public void registerSeekCallback(ConsumerSeekCallback callback) {
+					seekRegistrations.incrementAndGet();
+				}
+
+			});
+			props.setAdviceChain((MethodInterceptor) MethodInvocation::proceed);
+
+			ConcurrentMessageListenerContainer container = new ConcurrentMessageListenerContainer<>(consumerFactory,
+					props);
+			container.setConcurrency(3);
+			CountDownLatch startedLatch = new CountDownLatch(3);
+			List<Reason> stoppedReasons = Collections.synchronizedList(new ArrayList<>());
+			container.setApplicationEventPublisher(event -> {
+				if (event instanceof ConsumerStartingEvent) {
+					long deadline = System.nanoTime() + 50_000;
+					while (System.nanoTime() < deadline) {
+						Thread.onSpinWait();
+					}
+				}
+				else if (event instanceof ConsumerStartedEvent) {
+					startedLatch.countDown();
+				}
+				else if (event instanceof ConsumerStoppedEvent stopped) {
+					stoppedReasons.add(stopped.getReason());
+				}
+			});
+			container.start();
+			try {
+				assertThat(startedLatch.await(10, TimeUnit.SECONDS)).isTrue();
+			}
+			finally {
+				container.stop();
+			}
+			assertThat(seekRegistrations.get()).isEqualTo(3);
+			assertThat(stoppedReasons).hasSize(3).containsOnly(Reason.NORMAL);
 		}
 	}
 
