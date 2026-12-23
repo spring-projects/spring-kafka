@@ -5,14 +5,20 @@
 
 package org.springframework.kafka.annotation;
 
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import org.springframework.kafka.config.AbstractKafkaListenerEndpoint;
 import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.config.KafkaListenerEndpoint;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
+import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.listener.adapter.MessagingMessageListenerAdapter;
 import org.springframework.kafka.listener.adapter.RecordMessagingMessageListenerAdapter;
@@ -20,6 +26,7 @@ import org.springframework.kafka.support.converter.MessageConverter;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -80,6 +87,28 @@ public class ContainerFactoryTests {
 				endpoint);
 		assertThat(container.getContainerProperties().getClientId()).isEqualTo("myClientId");
 		assertThat(container.getContainerProperties().getGroupId()).isEqualTo("myGroup");
+	}
+
+	@Test
+	@ResourceLock(Resources.LOCALE)
+	void ackModeIsIndependentOfDefaultLocale() {
+		var factory = new ConcurrentKafkaListenerContainerFactory<String, String>();
+		factory.setConsumerFactory(mock());
+		KafkaListenerEndpoint endpoint = mock();
+		given(endpoint.getTopics()).willReturn(List.of("test"));
+		given(endpoint.getConcurrency()).willReturn(1);
+		given(endpoint.getAckMode()).willReturn("manual_immediate");
+
+		Locale original = Locale.getDefault();
+		try {
+			Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+			var container = factory.createListenerContainer(endpoint);
+			assertThat(container.getContainerProperties().getAckMode())
+					.isEqualTo(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+		}
+		finally {
+			Locale.setDefault(original);
+		}
 	}
 
 }

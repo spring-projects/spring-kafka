@@ -8,6 +8,7 @@ package org.springframework.kafka.config;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Locale;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -447,7 +448,7 @@ public abstract class AbstractKafkaListenerContainerFactory<C extends AbstractMe
 						instance.getContainerProperties()::setKafkaConsumerProperties)
 				.acceptIfNotNull(endpoint.getListenerInfo(), instance::setListenerInfo)
 				.acceptIfNotNull(endpoint.getAckMode(), ackMode ->
-						properties.setAckMode(ContainerProperties.AckMode.valueOf(ackMode.toUpperCase())));
+						properties.setAckMode(ContainerProperties.AckMode.valueOf(ackMode.toUpperCase(Locale.ROOT))));
 	}
 
 	@Override
