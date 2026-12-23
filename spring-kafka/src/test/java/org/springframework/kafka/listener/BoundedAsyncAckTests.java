@@ -10,12 +10,15 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,6 +33,7 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.condition.EmbeddedKafkaCondition;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
+import org.springframework.util.backoff.FixedBackOff;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
@@ -38,7 +42,7 @@ import static org.awaitility.Awaitility.await;
 /**
  * Tests for bounded cross-poll acknowledgments.
  *
- * @author 김 재욱
+ * @author Jaewook Kim
  */
 @EmbeddedKafka(partitions = 1, topics = { "boundedMANUAL", "boundedMANUAL_IMMEDIATE", "boundedDefault", "boundedStop",
 		"boundedSeek", "boundedPrefix" })
@@ -127,8 +131,9 @@ class BoundedAsyncAckTests {
 	}
 
 	@Test
-	void rejectListenerSeekAndNegativeAcknowledgment() throws Exception {
+	void aListenerSeekReplacesTheOutstandingDelivery() throws Exception {
 		var rejected = new CountDownLatch(1);
+		BlockingQueue<Acknowledgment> deliveries = new LinkedBlockingQueue<>();
 		class SeekingListener implements AcknowledgingMessageListener<Integer, String>, ConsumerSeekAware {
 
 			private final AtomicReference<ConsumerSeekCallback> callback = new AtomicReference<>();
@@ -142,19 +147,64 @@ class BoundedAsyncAckTests {
 			public void onMessage(ConsumerRecord<Integer, String> record,
 					Acknowledgment ack) {
 
-				assertThatIllegalStateException().isThrownBy(() -> this.callback.get()
-						.seek(record.topic(), record.partition(), 0)).withMessageContaining("seeks");
-				assertThatIllegalStateException().isThrownBy(() -> ack.nack(Duration.ZERO)).withMessageContaining("nack");
-				ack.acknowledge();
-				rejected.countDown();
+				if (rejected.getCount() > 0) {
+					assertThatIllegalStateException().isThrownBy(() -> ack.nack(Duration.ZERO))
+							.withMessageContaining("nack");
+					rejected.countDown();
+					this.callback.get().seek(record.topic(), record.partition(), record.offset());
+				}
+				deliveries.add(ack);
 			}
 
 		}
 
-		try (var scenario = new Scenario("boundedSeek", AckMode.MANUAL, 2, new SeekingListener())) {
+		try (var scenario = new Scenario("boundedSeek", AckMode.MANUAL, 2, new SeekingListener(), 1, null)) {
 			scenario.send("A");
 			assertThat(rejected.await(10, TimeUnit.SECONDS)).isTrue();
-			await().until(() -> scenario.committed() == 1);
+			var obsolete = deliveries.poll(10, TimeUnit.SECONDS);
+			var replay = deliveries.poll(10, TimeUnit.SECONDS);
+			assertThat(replay).isNotNull();
+			obsolete.acknowledge();
+			scenario.send("B");
+			deliveries.poll(10, TimeUnit.SECONDS).acknowledge();
+			assertThat(scenario.committed()).isLessThanOrEqualTo(0);
+			replay.acknowledge();
+			await().until(() -> scenario.committed() == 2);
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 2, 4 })
+	void aSeekingErrorHandlerRedeliversWithoutStrandingTheRestOfThePoll(int limit) throws Exception {
+		var failed = new AtomicBoolean();
+		BlockingQueue<String> values = new LinkedBlockingQueue<>();
+		AcknowledgingMessageListener<Integer, String> listener = (record, ack) -> {
+			if (failed.compareAndSet(false, true)) {
+				throw new IllegalStateException("fail the first delivery");
+			}
+			values.add(record.value());
+			ack.acknowledge();
+		};
+		var topic = "boundedRetry" + limit;
+		var broker = EmbeddedKafkaCondition.getBroker();
+		broker.addTopics(new NewTopic(topic, 1, (short) 1));
+		var producer = new KafkaTemplate<Integer, String>(
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(broker)));
+		try {
+			// both records are available to the first poll
+			producer.send(topic, "A").get(10, TimeUnit.SECONDS);
+			producer.send(topic, "B").get(10, TimeUnit.SECONDS);
+		}
+		finally {
+			producer.destroy();
+		}
+		try (var scenario = new Scenario(topic, AckMode.MANUAL, limit, listener, 2,
+				new DefaultErrorHandler(new FixedBackOff(0L, 2L)))) {
+
+			assertThat(values.poll(20, TimeUnit.SECONDS)).isEqualTo("A");
+			assertThat(values.poll(20, TimeUnit.SECONDS)).isEqualTo("B");
+			await().until(() -> scenario.committed() == 2);
+			assertThat(values).isEmpty();
 		}
 	}
 
@@ -184,6 +234,12 @@ class BoundedAsyncAckTests {
 		Scenario(String topic, AckMode mode, int limit, AcknowledgingMessageListener<Integer, String> listener,
 				int maxPollRecords) {
 
+			this(topic, mode, limit, listener, maxPollRecords, new CommonContainerStoppingErrorHandler());
+		}
+
+		Scenario(String topic, AckMode mode, int limit, AcknowledgingMessageListener<Integer, String> listener,
+				int maxPollRecords, @Nullable CommonErrorHandler errorHandler) {
+
 			this.topic = topic;
 			var properties = new ContainerProperties(topic);
 			properties.setAckMode(mode);
@@ -205,7 +261,9 @@ class BoundedAsyncAckTests {
 					this.paused.countDown();
 				}
 			});
-			this.container.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
+			if (errorHandler != null) {
+				this.container.setCommonErrorHandler(errorHandler);
+			}
 			this.container.start();
 		}
 

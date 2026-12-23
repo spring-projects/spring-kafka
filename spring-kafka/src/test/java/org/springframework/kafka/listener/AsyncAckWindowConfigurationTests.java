@@ -22,7 +22,7 @@ import static org.mockito.Mockito.mock;
 /**
  * Tests for bounded cross-poll acknowledgments.
  *
- * @author 김 재욱
+ * @author Jaewook Kim
  */
 class AsyncAckWindowConfigurationTests {
 
@@ -51,10 +51,7 @@ class AsyncAckWindowConfigurationTests {
 	}
 
 	@Test
-	void rejectSeekingErrorHandlerAndImpossibleLimit() {
-		var handler = container();
-		handler.setCommonErrorHandler(new DefaultErrorHandler());
-		assertThatIllegalStateException().isThrownBy(handler::start).withMessageContaining("CommonContainerStopping");
+	void rejectImpossibleLimit() {
 		var limit = container();
 		limit.getContainerProperties().setAsyncAcksMaxInFlight(1);
 		assertThatIllegalStateException().isThrownBy(limit::start).withMessageContaining("max.poll.records");
@@ -69,9 +66,7 @@ class AsyncAckWindowConfigurationTests {
 		properties.setAsyncAcksMaxInFlight(2);
 		properties.setMessageListener((AcknowledgingMessageListener<String, String>) (record, ack) -> { });
 		var factory = new DefaultKafkaConsumerFactory<String, String>(Map.of(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 2));
-		var container = new KafkaMessageListenerContainer<>(factory, properties);
-		container.setCommonErrorHandler(new CommonContainerStoppingErrorHandler());
-		return container;
+		return new KafkaMessageListenerContainer<>(factory, properties);
 	}
 
 }

@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 /**
  * Tests for bounded cross-poll acknowledgments.
  *
- * @author 김 재욱
+ * @author Jaewook Kim
  */
 class AsyncAckWindowTests {
 
@@ -90,6 +90,43 @@ class AsyncAckWindowTests {
 		window.committed(window.committable());
 		assertThat(window.canPoll()).isTrue();
 		assertThat(window.committable()).isEmpty();
+	}
+
+	@Test
+	void aSeekBackDiscardsTheDeliveriesThatWillBeFetchedAgain() {
+		var window = new AsyncAckWindow(3, 3);
+		var records = List.of(record(FIRST, 5), record(FIRST, 6), record(FIRST, 7));
+		window.capture(new ConsumerRecords<>(Map.of(FIRST, records), Map.of()));
+		var obsolete = window.ticket(records.get(1));
+		assertThat(window.canPoll()).isFalse();
+		window.rewind(partition -> 8);
+		assertThat(window.canPoll()).isFalse();
+		window.rewind(partition -> 6);
+		assertThat(window.find(records.get(0))).isNotNull();
+		assertThat(window.find(records.get(1))).isNull();
+		assertThat(window.canPoll()).isFalse();
+		window.ticket(records.get(0)).acknowledge();
+		window.committed(window.committable());
+		assertThat(window.canPoll()).isTrue();
+		window.capture(new ConsumerRecords<>(Map.of(FIRST, records.subList(1, 3)), Map.of()));
+		obsolete.acknowledge();
+		assertThat(window.committable()).isEmpty();
+		window.ticket(records.get(1)).acknowledge();
+		assertThat(window.committable().get(FIRST).offset()).isEqualTo(7);
+	}
+
+	@Test
+	void aRedeliveryReplacesTheEarlierDeliveryAndThoseAfterIt() {
+		var window = new AsyncAckWindow(2, 2);
+		var records = List.of(record(FIRST, 5), record(FIRST, 6));
+		window.capture(new ConsumerRecords<>(Map.of(FIRST, records), Map.of()));
+		var obsolete = window.ticket(records.get(0));
+		window.ticket(records.get(1)).acknowledge();
+		window.capture(new ConsumerRecords<>(Map.of(FIRST, records), Map.of()));
+		obsolete.acknowledge();
+		assertThat(window.committable()).isEmpty();
+		window.ticket(records.get(0)).acknowledge();
+		assertThat(window.committable().get(FIRST).offset()).isEqualTo(6);
 	}
 
 	@Test

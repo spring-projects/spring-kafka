@@ -47,6 +47,7 @@ import org.springframework.util.CollectionUtils;
  * @author Choi Wang Gyu
  * @author Maxwell Balla
  * @author Nikita Kibitkin
+ * @author Jaewook Kim
  */
 public class ContainerProperties extends ConsumerProperties {
 
@@ -1058,8 +1059,8 @@ public class ContainerProperties extends ConsumerProperties {
 	/**
 	 * Bound cross-poll delivery until the broker confirms a contiguous commit.
 	 * A positive limit must accommodate at least one full poll. Requires an
-	 * acknowledging record listener, manual async acknowledgments, synchronous
-	 * commits and a {@link CommonContainerStoppingErrorHandler}.
+	 * acknowledging record listener, manual async acknowledgments and synchronous
+	 * commits.
 	 * @param maxInFlight the record limit per consumer; zero disables the window.
 	 * @since 4.2.2
 	 * @see #setAsyncAcks(boolean)

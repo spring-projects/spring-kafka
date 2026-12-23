@@ -7,10 +7,12 @@ package org.springframework.kafka.listener;
 
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.function.ToLongFunction;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
@@ -24,7 +26,7 @@ import org.springframework.util.Assert;
  * Tracks delivered records until their contiguous acknowledged prefix is committed.
  * The consumer thread owns the maps. A listener thread only marks its own ticket.
  *
- * @author 김 재욱
+ * @author Jaewook Kim
  */
 final class AsyncAckWindow {
 
@@ -32,7 +34,7 @@ final class AsyncAckWindow {
 
 	private final int pollSize;
 
-	private final Map<TopicPartition, Map<Long, Ticket>> partitions = new HashMap<>();
+	private final Map<TopicPartition, NavigableMap<Long, Ticket>> partitions = new HashMap<>();
 
 	private int size;
 
@@ -48,20 +50,50 @@ final class AsyncAckWindow {
 	}
 
 	void capture(ConsumerRecords<?, ?> records) {
-		Assert.state(records.count() <= this.capacity - this.size, "Async ack window overflow");
 		for (TopicPartition partition : records.partitions()) {
-			Map<Long, Ticket> entries = this.partitions.computeIfAbsent(partition, key -> new LinkedHashMap<>());
+			NavigableMap<Long, Ticket> entries = this.partitions.computeIfAbsent(partition, key -> new TreeMap<>());
 			for (ConsumerRecord<?, ?> record : records.records(partition)) {
-				Ticket ticket = new Ticket(record.leaderEpoch().orElse(null));
-				Assert.state(entries.putIfAbsent(record.offset(), ticket) == null, "Unexpected redelivery before commit");
+				// A record at or before the last delivery is a new delivery after a seek.
+				discardFrom(entries, record.offset());
+				entries.put(record.offset(), new Ticket(record.leaderEpoch().orElse(null)));
 				this.size++;
 			}
 		}
+		Assert.state(this.size <= this.capacity, "Async ack window overflow");
+	}
+
+	/**
+	 * Discard the deliveries that the consumer will fetch again because its position
+	 * moved back, so that their acknowledgments cannot complete the new deliveries.
+	 * @param position the current position of a partition.
+	 */
+	void rewind(ToLongFunction<TopicPartition> position) {
+		this.partitions.entrySet().removeIf(entry -> {
+			NavigableMap<Long, Ticket> entries = entry.getValue();
+			if (!entries.isEmpty()) {
+				long next = position.applyAsLong(entry.getKey());
+				if (next <= entries.lastKey()) {
+					discardFrom(entries, next);
+				}
+			}
+			return entries.isEmpty();
+		});
+	}
+
+	private void discardFrom(NavigableMap<Long, Ticket> entries, long offset) {
+		Map<Long, Ticket> obsolete = entries.tailMap(offset, true);
+		this.size -= obsolete.size();
+		obsolete.clear();
+	}
+
+	@Nullable
+	Ticket find(ConsumerRecord<?, ?> record) {
+		Map<Long, Ticket> entries = this.partitions.get(new TopicPartition(record.topic(), record.partition()));
+		return entries == null ? null : entries.get(record.offset());
 	}
 
 	Ticket ticket(ConsumerRecord<?, ?> record) {
-		TopicPartition partition = new TopicPartition(record.topic(), record.partition());
-		return Objects.requireNonNull(Objects.requireNonNull(this.partitions.get(partition)).get(record.offset()));
+		return Objects.requireNonNull(find(record));
 	}
 
 	Map<TopicPartition, OffsetAndMetadata> committable() {
