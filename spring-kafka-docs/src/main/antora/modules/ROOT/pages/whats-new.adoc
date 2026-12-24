@@ -135,3 +135,7 @@ This complements the existing `fromUserHeader(String, Header, Map<String, Object
 
 The overload was introduced while fixing a defect where inbound multi-value headers carrying a `spring_json_header_types` entry (any non-`byte[]` value, such as `String` or `Integer`) collapsed to their last value instead of being collected into a `List`, contradicting the documented behavior.
 See xref:kafka/headers.adoc#multi-value-header[Support multi-value header mapping].
+
+=== Bounded Asynchronous Acknowledgments
+
+Record listeners can opt into xref:kafka/receiving-messages/ooo-commits.adoc#bounded-async-acks[acknowledging across polls] with a per-consumer limit.
