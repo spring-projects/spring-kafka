@@ -1051,6 +1051,10 @@ Share consumers differ from regular consumers in several key ways:
 === Current Limitations
 
 * **No Listener Result Forwarding**: A `RecordMessageConverter` can be configured on `ShareKafkaListenerContainerFactory` for record listeners, but listener return values are not forwarded for share consumers; `@SendTo` and reply handling are not yet supported
+* **Asynchronous listener methods**: In `EXPLICIT` mode, the container sends `ACCEPT` as soon as the listener returns normally.
+It does not wait for a `CompletableFuture` or subscribe to a `Mono`.
+To prevent premature acknowledgment, the container rejects `@KafkaListener` methods with these return types and Kotlin suspending functions at startup.
+Complete processing before returning from the listener.
 * **No Batch Listeners**: Batch processing is not supported with share consumers
 * **Poll Constraints**: In `ShareAckMode.MANUAL`, unacknowledged records block subsequent polls within each consumer thread
 

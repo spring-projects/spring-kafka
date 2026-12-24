@@ -60,6 +60,7 @@ import org.springframework.kafka.event.ConsumerStartingEvent;
 import org.springframework.kafka.event.ConsumerStoppedEvent;
 import org.springframework.kafka.event.ConsumerStoppedEvent.Reason;
 import org.springframework.kafka.event.ShareConsumerStoppingEvent;
+import org.springframework.kafka.listener.adapter.AsyncRepliesAware;
 import org.springframework.kafka.support.KafkaUtils;
 import org.springframework.kafka.support.ShareAcknowledgment;
 import org.springframework.kafka.support.micrometer.ContainerLifecycleMicrometerHolder;
@@ -120,6 +121,7 @@ import org.springframework.util.StringUtils;
  * @author Junhyuk Park
  * @author João Guilherme Andrade Santos Jacinto
  * @author Karan Kumar Ratra
+ * @author Hankyu Jang
  *
  * @since 4.0
  *
@@ -300,11 +302,17 @@ public class ShareKafkaMessageListenerContainer<K, V>
 					"Either use ShareAckMode.EXPLICIT or provide a listener that accepts a ShareAcknowledgment parameter.");
 		}
 
-		if (ContainerProperties.ShareAckMode.EXPLICIT.equals(containerProperties.getShareAckMode())
-				&& listener instanceof AcknowledgingShareConsumerAwareMessageListener) {
-			this.logger.warn("Listener is an AcknowledgingShareConsumerAwareMessageListener but "
-					+ "ShareAckMode.EXPLICIT is active; the acknowledgment argument will be null. "
-					+ "Switch to ShareAckMode.MANUAL if the listener needs to manage acknowledgments.");
+		if (containerProperties.getShareAckMode() == ContainerProperties.ShareAckMode.EXPLICIT) {
+			if (listener instanceof AsyncRepliesAware asyncRepliesAware) {
+				Assert.state(!asyncRepliesAware.isAsyncReplies(),
+						"ShareAckMode.EXPLICIT does not support asynchronous listener return types. "
+								+ "Complete processing before returning from the listener.");
+			}
+			if (listener instanceof AcknowledgingShareConsumerAwareMessageListener) {
+				this.logger.warn("Listener is an AcknowledgingShareConsumerAwareMessageListener but "
+						+ "ShareAckMode.EXPLICIT is active; the acknowledgment argument will be null. "
+						+ "Switch to ShareAckMode.MANUAL if the listener needs to manage acknowledgments.");
+			}
 		}
 
 		if (containerProperties.isShareAutoRenewLocks()
