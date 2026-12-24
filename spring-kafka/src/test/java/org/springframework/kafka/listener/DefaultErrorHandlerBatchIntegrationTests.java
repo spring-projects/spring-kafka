@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -20,6 +21,8 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
@@ -31,6 +34,7 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.condition.EmbeddedKafkaCondition;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
+import org.springframework.kafka.transaction.KafkaTransactionManager;
 import org.springframework.util.backoff.FixedBackOff;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,7 +49,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 		DefaultErrorHandlerBatchIntegrationTests.topic1,
 		DefaultErrorHandlerBatchIntegrationTests.topic1DLT,
 		DefaultErrorHandlerBatchIntegrationTests.topic2,
-		DefaultErrorHandlerBatchIntegrationTests.topic2DLT })
+		DefaultErrorHandlerBatchIntegrationTests.topic2DLT,
+		DefaultErrorHandlerBatchIntegrationTests.topic3,
+		DefaultErrorHandlerBatchIntegrationTests.topic4 },
+		brokerProperties = { "transaction.state.log.replication.factor=1", "transaction.state.log.min.isr=1" })
 public class DefaultErrorHandlerBatchIntegrationTests {
 
 	public static final String topic1 = "dehTopic1";
@@ -55,6 +62,10 @@ public class DefaultErrorHandlerBatchIntegrationTests {
 	public static final String topic2 = "dehTopic2";
 
 	public static final String topic2DLT = "dehTopic2-dlt";
+
+	public static final String topic3 = "dehTopic3";
+
+	public static final String topic4 = "dehTopic4";
 
 	private static EmbeddedKafkaBroker embeddedKafka;
 
@@ -214,6 +225,64 @@ public class DefaultErrorHandlerBatchIntegrationTests {
 		pf.destroy();
 		consumer.close();
 		assertThat(stopLatch.await(10, TimeUnit.SECONDS)).isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { topic3, topic4 })
+	void remainingRecordsAreNotLostWhenSeekAfterErrorIsFalse(String topic) throws Exception {
+		boolean transactional = topic.equals(topic3);
+		DefaultKafkaProducerFactory<Integer, String> pf =
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(embeddedKafka));
+		KafkaTemplate<Integer, String> template = new KafkaTemplate<>(pf);
+		for (String value : List.of("foo", "bar", "baz")) {
+			template.send(topic, 0, 0, value).get(10, TimeUnit.SECONDS);
+		}
+		DefaultKafkaProducerFactory<Integer, String> transactionalPf =
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(embeddedKafka));
+		transactionalPf.setTransactionIdPrefix("noSeek-");
+
+		String group = "noSeek-" + topic;
+		Map<String, Object> props = KafkaTestUtils.consumerProps(embeddedKafka, group, false);
+		ContainerProperties containerProps = new ContainerProperties(topic);
+		DefaultErrorHandler noSeekHandler = new DefaultErrorHandler(new FixedBackOff(0L, 2));
+		noSeekHandler.setSeekAfterError(false);
+		CommonErrorHandler errorHandler = noSeekHandler;
+		if (transactional) {
+			containerProps.setKafkaAwareTransactionManager(new KafkaTransactionManager<>(transactionalPf));
+		}
+		else {
+			errorHandler = new CommonMixedErrorHandler(new DefaultErrorHandler(), noSeekHandler);
+		}
+		List<String> processed = new CopyOnWriteArrayList<>();
+		AtomicBoolean fail = new AtomicBoolean(true);
+		CountDownLatch latch = new CountDownLatch(1);
+		containerProps.setMessageListener((BatchMessageListener<Integer, String>) records -> {
+			for (ConsumerRecord<Integer, String> record : records) {
+				if (record.value().equals("bar") && fail.getAndSet(false)) {
+					throw new BatchListenerFailedException("fail", record);
+				}
+				processed.add(record.value());
+			}
+			latch.countDown();
+		});
+		KafkaMessageListenerContainer<Integer, String> container =
+				new KafkaMessageListenerContainer<>(new DefaultKafkaConsumerFactory<>(props), containerProps);
+		container.setBeanName(group);
+		container.setCommonErrorHandler(errorHandler);
+
+		container.start();
+		try {
+			assertThat(latch.await(20, TimeUnit.SECONDS))
+					.as("processed: %s, committed: %s", processed,
+							KafkaTestUtils.getCurrentOffset(embeddedKafka.getBrokersAsString(), group, topic, 0))
+					.isTrue();
+			assertThat(processed).contains("bar", "baz");
+		}
+		finally {
+			container.stop();
+			pf.destroy();
+			transactionalPf.destroy();
+		}
 	}
 
 }

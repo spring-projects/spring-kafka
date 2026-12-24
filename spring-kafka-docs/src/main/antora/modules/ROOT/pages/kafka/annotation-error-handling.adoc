@@ -611,6 +611,8 @@ For a batch listener, all the records in the batch are logged.
 == Using Different Common Error Handlers for Record and Batch Listeners
 
 If you wish to use a different error handling strategy for record and batch listeners, the `CommonMixedErrorHandler` is provided allowing the configuration of a specific error handler for each listener type.
+The container uses the `seekAfterError` setting of the record error handler for both listener types.
+If the batch error handler has a different setting, the remaining records of a failed batch are redelivered by performing seeks.
 
 [[eh-summary]]
 == Common Error Handler Summary

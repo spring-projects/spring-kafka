@@ -9,7 +9,11 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -17,8 +21,12 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.support.TopicPartitionOffset;
 import org.springframework.util.backoff.FixedBackOff;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -92,6 +100,59 @@ public class CommonMixedErrorHandlerTests {
 		verify(batch).handleBatchAndReturnRemaining(same(exception), same(data), same(consumer), same(container),
 				same(invokeListener));
 		verifyNoInteractions(record);
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "true, false", "false, true", "true, true", "false, false" })
+	void remainingBatchRecordsAreRedeliveredForAnySeekAfterErrorCombination(boolean recordHandlerSeeks,
+			boolean batchHandlerSeeks) throws InterruptedException {
+
+		DefaultErrorHandler recordHandler = new DefaultErrorHandler(new FixedBackOff(0, 1));
+		recordHandler.setSeekAfterError(recordHandlerSeeks);
+		DefaultErrorHandler batchHandler = new DefaultErrorHandler(new FixedBackOff(0, 1));
+		batchHandler.setSeekAfterError(batchHandlerSeeks);
+		AtomicLong position = new AtomicLong();
+		Consumer<String, String> consumer = mock();
+		given(consumer.poll(any())).willAnswer(invocation -> {
+			List<ConsumerRecord<String, String>> polled = threeRecords().records(TP).stream()
+					.filter(record -> record.offset() >= position.get())
+					.toList();
+			if (polled.isEmpty()) {
+				Thread.sleep(10);
+				return ConsumerRecords.empty();
+			}
+			position.set(3);
+			return new ConsumerRecords<>(Map.of(TP, polled), Map.of());
+		});
+		willAnswer(invocation -> {
+			position.set(invocation.getArgument(1));
+			return null;
+		}).given(consumer).seek(any(), anyLong());
+		ConsumerFactory<String, String> consumerFactory = mock();
+		given(consumerFactory.createConsumer(any(), any(), any(), any())).willReturn(consumer);
+		ContainerProperties properties = new ContainerProperties(new TopicPartitionOffset("topic", 0));
+		properties.setGroupId("group");
+		List<List<Long>> deliveries = new CopyOnWriteArrayList<>();
+		CountDownLatch redelivered = new CountDownLatch(2);
+		properties.setMessageListener((BatchMessageListener<String, String>) records -> {
+			deliveries.add(records.stream().map(ConsumerRecord::offset).toList());
+			redelivered.countDown();
+			if (deliveries.size() == 1) {
+				throw new BatchListenerFailedException("failure", 1);
+			}
+		});
+		KafkaMessageListenerContainer<String, String> container =
+				new KafkaMessageListenerContainer<>(consumerFactory, properties);
+		container.setCommonErrorHandler(new CommonMixedErrorHandler(recordHandler, batchHandler));
+
+		container.start();
+		try {
+			assertThat(redelivered.await(10, TimeUnit.SECONDS)).isTrue();
+			assertThat(deliveries).containsExactly(List.of(0L, 1L, 2L), List.of(1L, 2L));
+		}
+		finally {
+			container.stop();
+		}
 	}
 
 	@Test
