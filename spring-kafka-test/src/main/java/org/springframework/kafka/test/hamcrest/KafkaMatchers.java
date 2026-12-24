@@ -5,6 +5,8 @@
 
 package org.springframework.kafka.test.hamcrest;
 
+import java.util.Objects;
+
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.record.TimestampType;
 import org.hamcrest.Description;
@@ -97,9 +99,7 @@ public final class KafkaMatchers {
 		protected boolean matches(@Nullable Object item, Description mismatchDescription) {
 			@SuppressWarnings(UNCHECKED)
 			ConsumerRecord<@Nullable K, Object> record = (ConsumerRecord<K, Object>) item;
-			boolean matches = record != null
-					&& ((record.key() == null && this.key == null)
-					|| record.key().equals(this.key));
+			boolean matches = record != null && Objects.equals(record.key(), this.key);
 			if (!matches) {
 				mismatchDescription.appendText(IS_SPACE).appendValue(record);
 			}
@@ -110,7 +110,7 @@ public final class KafkaMatchers {
 
 	public static class ConsumerRecordValueMatcher<V> extends DiagnosingMatcher<ConsumerRecord<?, V>> {
 
-		private final V payload;
+		private final @Nullable V payload;
 
 		public ConsumerRecordValueMatcher(V payload) {
 			this.payload = payload;
@@ -119,14 +119,14 @@ public final class KafkaMatchers {
 		@Override
 		public void describeTo(Description description) {
 			description.appendText("a ConsumerRecord with value ")
-					.appendText(this.payload.toString());
+					.appendText(this.payload == null ? "null" : this.payload.toString());
 		}
 
 		@Override
 		protected boolean matches(@Nullable Object item, Description mismatchDescription) {
 			@SuppressWarnings(UNCHECKED)
 			ConsumerRecord<Object, V> record = (ConsumerRecord<Object, V>) item;
-			boolean matches = record != null && record.value().equals(this.payload);
+			boolean matches = record != null && Objects.equals(record.value(), this.payload);
 			if (!matches) {
 				mismatchDescription.appendText(IS_SPACE).appendValue(record);
 			}

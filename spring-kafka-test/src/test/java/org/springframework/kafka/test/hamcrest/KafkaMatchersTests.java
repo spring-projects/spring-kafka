@@ -12,6 +12,7 @@ import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.Test;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.springframework.kafka.test.hamcrest.KafkaMatchers.hasKey;
@@ -35,6 +36,17 @@ public class KafkaMatchersTests {
 		assertThat(record, hasPartition(0));
 		assertThat(record, hasTimestamp(1487694048607L));
 		assertThat(record, hasTimestamp(TimestampType.CREATE_TIME, 1487694048607L));
+	}
+
+	@Test
+	public void nullKeyAndValueDoNotMatchNonNullExpectations() {
+		ConsumerRecord<String, String> keyless = new ConsumerRecord<>("orders", 0, 1L, null, "created");
+		ConsumerRecord<String, String> tombstone = new ConsumerRecord<>("orders", 0, 2L, "order-42", null);
+
+		assertThat(hasKey("order-42").matches(keyless)).isFalse();
+		assertThat(hasValue("created").matches(tombstone)).isFalse();
+		assertThat(hasKey(null).matches(keyless)).isTrue();
+		assertThat(hasValue(null).matches(tombstone)).isTrue();
 	}
 
 	@Test
