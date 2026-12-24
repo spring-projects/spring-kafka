@@ -40,7 +40,13 @@ import org.apache.kafka.clients.admin.DescribeConfigsResult;
 import org.apache.kafka.clients.admin.DescribeTopicsResult;
 import org.apache.kafka.clients.admin.NewPartitions;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.admin.AlterPartitionReassignmentsResult;
+import org.apache.kafka.clients.admin.DescribeClusterResult;
+import org.apache.kafka.clients.admin.NewPartitionReassignment;
 import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.common.Node;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.config.ConfigResource.Type;
 import org.apache.kafka.common.errors.InvalidPartitionsException;
@@ -118,6 +124,8 @@ public class KafkaAdmin extends KafkaResourceFactory
 
 	private boolean modifyTopicConfigs;
 
+	private boolean modifyTopicReplicationFactor;
+
 	private @Nullable String clusterId;
 
 	private volatile long lastClusterIdFailure;
@@ -187,6 +195,20 @@ public class KafkaAdmin extends KafkaResourceFactory
 	 */
 	public void setModifyTopicConfigs(boolean modifyTopicConfigs) {
 		this.modifyTopicConfigs = modifyTopicConfigs;
+	}
+
+	/**
+	 * Set to true to compare the current replication factor of existing topics
+	 * with the {@link NewTopic} bean, and alter partition reassignments if
+	 * different. Increasing the replication factor assigns additional brokers
+	 * to each partition; decreasing it drops replicas, keeping the current
+	 * leader. Topics declared with explicit replica assignments are skipped.
+	 * @param modifyTopicReplicationFactor true to check and update the
+	 * replication factor if necessary.
+	 * @since 4.3
+	 */
+	public void setModifyTopicReplicationFactor(boolean modifyTopicReplicationFactor) {
+		this.modifyTopicReplicationFactor = modifyTopicReplicationFactor;
 	}
 
 	/**
@@ -495,6 +517,11 @@ public class KafkaAdmin extends KafkaResourceFactory
 			if (!topicsWithPartitionMismatches.isEmpty()) {
 				createMissingPartitions(adminClient, topicsWithPartitionMismatches);
 			}
+			if (this.modifyTopicReplicationFactor) {
+				List<NewTopic> existing = new LinkedList<>(topics);
+				existing.removeAll(topicsToAdd);
+				modifyReplicationFactorIfNeeded(adminClient, existing);
+			}
 			if (this.modifyTopicConfigs) {
 				List<NewTopic> toCheck = new LinkedList<>(topics);
 				toCheck.removeAll(topicsToAdd);
@@ -504,6 +531,108 @@ public class KafkaAdmin extends KafkaResourceFactory
 					adjustConfigMismatches(adminClient, topics, mismatchingConfigs);
 				}
 			}
+		}
+	}
+
+	private void modifyReplicationFactorIfNeeded(Admin adminClient, Collection<NewTopic> topics) {
+		List<NewTopic> candidates = topics.stream()
+				.filter(t -> t.replicationFactor() > 0
+						&& (t.replicasAssignments() == null || t.replicasAssignments().isEmpty()))
+				.collect(Collectors.toList());
+		if (candidates.isEmpty()) {
+			return;
+		}
+		Map<String, TopicDescription> descriptions;
+		try {
+			descriptions = adminClient
+					.describeTopics(candidates.stream().map(NewTopic::name).collect(Collectors.toList()))
+					.allTopicNames().get(this.operationTimeout, TimeUnit.SECONDS);
+		}
+		catch (InterruptedException ie) {
+			Thread.currentThread().interrupt();
+			throw new KafkaException("Interrupted while getting topic descriptions", ie);
+		}
+		catch (ExecutionException | TimeoutException ex) {
+			throw new KafkaException("Failed to obtain topic descriptions", ex);
+		}
+		Map<TopicPartition, Optional<NewPartitionReassignment>> reassignments = new HashMap<>();
+		List<Integer> brokerIds = null;
+		for (NewTopic topic : candidates) {
+			TopicDescription description = descriptions.get(topic.name());
+			if (description == null) {
+				continue;
+			}
+			int desired = topic.replicationFactor();
+			for (TopicPartitionInfo partition : description.partitions()) {
+				List<Integer> current = partition.replicas().stream().map(Node::id).collect(Collectors.toList());
+				if (current.size() == desired) {
+					continue;
+				}
+				if (brokerIds == null) {
+					brokerIds = brokerIds(adminClient);
+				}
+				if (desired > brokerIds.size()) {
+					int brokerCount = brokerIds.size();
+					LOGGER.warn(() -> String.format(
+							"Topic '%s' replication factor %d exceeds broker count %d; skipping",
+							topic.name(), desired, brokerCount));
+					break;
+				}
+				List<Integer> target = new ArrayList<>(current);
+				if (desired < current.size()) {
+					// Keep the leader first, then the remaining replicas in order.
+					Node leader = partition.leader();
+					if (leader != null && current.contains(leader.id())) {
+						target.remove(Integer.valueOf(leader.id()));
+						target.add(0, leader.id());
+					}
+					target = new ArrayList<>(target.subList(0, desired));
+				}
+				else {
+					for (int brokerId : brokerIds) {
+						if (target.size() == desired) {
+							break;
+						}
+						if (!target.contains(brokerId)) {
+							target.add(brokerId);
+						}
+					}
+				}
+				List<Integer> targetReplicas = target;
+				LOGGER.info(() -> String.format(
+						"Topic '%s' partition %d replication factor %d not %d, reassigning replicas %s to %s",
+						topic.name(), partition.partition(), current.size(), desired, current, targetReplicas));
+				reassignments.put(new TopicPartition(topic.name(), partition.partition()),
+						Optional.of(new NewPartitionReassignment(target)));
+			}
+		}
+		if (!reassignments.isEmpty()) {
+			AlterPartitionReassignmentsResult result = adminClient.alterPartitionReassignments(reassignments);
+			try {
+				result.all().get(this.operationTimeout, TimeUnit.SECONDS);
+			}
+			catch (InterruptedException ie) {
+				Thread.currentThread().interrupt();
+				throw new KafkaException("Interrupted while altering partition reassignments", ie);
+			}
+			catch (ExecutionException | TimeoutException ex) {
+				throw new KafkaException("Failed to alter partition reassignments", ex);
+			}
+		}
+	}
+
+	private List<Integer> brokerIds(Admin adminClient) {
+		DescribeClusterResult cluster = adminClient.describeCluster();
+		try {
+			return cluster.nodes().get(this.operationTimeout, TimeUnit.SECONDS).stream()
+					.map(Node::id).sorted().collect(Collectors.toList());
+		}
+		catch (InterruptedException ie) {
+			Thread.currentThread().interrupt();
+			throw new KafkaException("Interrupted while getting cluster nodes", ie);
+		}
+		catch (ExecutionException | TimeoutException ex) {
+			throw new KafkaException("Failed to obtain cluster nodes", ex);
 		}
 	}
 
