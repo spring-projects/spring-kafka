@@ -173,6 +173,67 @@ class BoundedAsyncAckTests {
 		}
 	}
 
+	@Test
+	void aForwardSeekKeepsTheDeliveriesThatWereAlreadyFetched() throws Exception {
+		BlockingQueue<String> values = new LinkedBlockingQueue<>();
+		BlockingQueue<Acknowledgment> deliveries = new LinkedBlockingQueue<>();
+		class SkippingListener implements AcknowledgingMessageListener<Integer, String>, ConsumerSeekAware {
+
+			private final AtomicReference<ConsumerSeekCallback> callback = new AtomicReference<>();
+
+			@Override
+			public void registerSeekCallback(ConsumerSeekCallback seekCallback) {
+				this.callback.set(seekCallback);
+			}
+
+			@Override
+			public void onMessage(ConsumerRecord<Integer, String> record,
+					Acknowledgment ack) {
+
+				if (record.offset() == 0) {
+					// skip C, which has not been fetched yet
+					this.callback.get().seek(record.topic(), record.partition(), 3);
+				}
+				values.add(record.value());
+				deliveries.add(ack);
+			}
+
+		}
+
+		var topic = "boundedForward";
+		var broker = EmbeddedKafkaCondition.getBroker();
+		broker.addTopics(new NewTopic(topic, 1, (short) 1));
+		var producer = new KafkaTemplate<Integer, String>(
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(broker)));
+		try {
+			for (String value : new String[] { "A", "B", "C", "D" }) {
+				producer.send(topic, value).get(10, TimeUnit.SECONDS);
+			}
+		}
+		finally {
+			producer.destroy();
+		}
+		try (var scenario = new Scenario(topic, AckMode.MANUAL, 4, new SkippingListener(), 2, null)) {
+			assertThat(values.poll(20, TimeUnit.SECONDS)).isEqualTo("A");
+			// B was fetched with A and is still delivered after the seek
+			assertThat(values.poll(20, TimeUnit.SECONDS)).isEqualTo("B");
+			assertThat(values.poll(20, TimeUnit.SECONDS)).isEqualTo("D");
+			var a = deliveries.poll(10, TimeUnit.SECONDS);
+			var b = deliveries.poll(10, TimeUnit.SECONDS);
+			var d = deliveries.poll(10, TimeUnit.SECONDS);
+			d.acknowledge();
+			b.acknowledge();
+			assertThat(scenario.committed()).isLessThanOrEqualTo(0);
+			a.acknowledge();
+			await().until(() -> scenario.committed() == 4);
+			scenario.send("E");
+			assertThat(values.poll(20, TimeUnit.SECONDS)).isEqualTo("E");
+			deliveries.poll(10, TimeUnit.SECONDS).acknowledge();
+			await().until(() -> scenario.committed() == 5);
+			assertThat(values).isEmpty();
+		}
+	}
+
 	@ParameterizedTest
 	@ValueSource(ints = { 2, 4 })
 	void aSeekingErrorHandlerRedeliversWithoutStrandingTheRestOfThePoll(int limit) throws Exception {
