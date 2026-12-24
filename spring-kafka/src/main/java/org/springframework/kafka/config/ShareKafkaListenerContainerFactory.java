@@ -42,6 +42,7 @@ import org.springframework.util.Assert;
  * @author Soby Chacko
  * @author Kumar Gaurav
  * @author Tanishq Choudhary
+ * @author Yingzi Zhang
  *
  * @since 4.0
  */
@@ -189,8 +190,8 @@ public class ShareKafkaListenerContainerFactory<K, V>
 		JavaUtils.INSTANCE
 				.acceptIfNotNull(this.phase, instance::setPhase)
 				.acceptIfNotNull(this.recordRecoverer, instance::setShareConsumerRecordRecoverer)
-				.acceptIfNotNull(endpoint.getGroupId(), properties::setGroupId)
-				.acceptIfNotNull(endpoint.getClientIdPrefix(), properties::setClientId);
+				.acceptIfHasText(endpoint.getGroupId(), properties::setGroupId)
+				.acceptIfHasText(endpoint.getClientIdPrefix(), properties::setClientId);
 	}
 
 	private static void validateShareConfiguration(KafkaListenerEndpoint endpoint) {
