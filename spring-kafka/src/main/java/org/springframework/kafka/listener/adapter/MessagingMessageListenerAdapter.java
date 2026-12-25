@@ -94,6 +94,7 @@ import org.springframework.util.TypeUtils;
  * @author Kumar Gaurav
  * @author Nikita Kibitkin
  * @author WooSeung Kim
+ * @author Tanishq Choudhary
  */
 public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerSeekAware, AsyncRepliesAware {
 
@@ -614,7 +615,7 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 		}
 
 		CompletableFuture<Void> inFlight = asyncResult ? trackAsyncResult(consumer, completableFutureResult) : null;
-		completableFutureResult.whenComplete((r, t) -> {
+		CompletableFuture<?> handled = completableFutureResult.whenComplete((r, t) -> {
 			try (var ignored = observation.openScope()) {
 				if (t instanceof CancellationException && inFlight != null && inFlight.isCancelled()) {
 					observation.error(t);
@@ -646,6 +647,18 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 				}
 			}
 		});
+		if (!asyncResult && handled.isCompletedExceptionally()) {
+			// A synchronous result is sent on this thread; let a failure reach the container
+			try {
+				handled.join();
+			}
+			catch (CompletionException ex) {
+				if (ex.getCause() instanceof RuntimeException runtimeException) {
+					throw runtimeException;
+				}
+				throw ex;
+			}
+		}
 	}
 
 	/**
