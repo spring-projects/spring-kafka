@@ -34,6 +34,7 @@ import org.springframework.context.ApplicationContextAware;
 import org.springframework.core.env.EnvironmentCapable;
 import org.springframework.core.log.LogAccessor;
 import org.springframework.util.Assert;
+import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 /**
@@ -65,6 +66,7 @@ import org.springframework.util.StringUtils;
  * @author Sanghyeok An
  * @author Borahm Lee
  * @author Soby Chacko
+ * @author WooSeung Kim
  */
 public class DefaultKafkaConsumerFactory<K, V> extends KafkaResourceFactory
 		implements ConsumerFactory<K, V>, BeanNameAware, ApplicationContextAware {
@@ -356,7 +358,7 @@ public class DefaultKafkaConsumerFactory<K, V> extends KafkaResourceFactory
 		boolean shouldModifyClientId = (this.configs.containsKey(ConsumerConfig.CLIENT_ID_CONFIG)
 				&& StringUtils.hasText(clientIdSuffix)) || overrideClientIdPrefix;
 		if (groupId == null
-				&& (properties == null || properties.isEmpty())
+				&& (properties == null || (properties.isEmpty() && properties.stringPropertyNames().isEmpty()))
 				&& !shouldModifyClientId) {
 
 			return createKafkaConsumer(new HashMap<>(this.configs));
@@ -381,23 +383,16 @@ public class DefaultKafkaConsumerFactory<K, V> extends KafkaResourceFactory
 							: modifiedConfigs.get(ConsumerConfig.CLIENT_ID_CONFIG)) + clientIdSuffix);
 		}
 		if (properties != null) {
-			for (Map.Entry<Object, Object> entry : properties.entrySet()) {
-
-				if (entry.getKey() instanceof String key
-						&& !ConsumerConfig.CLIENT_ID_CONFIG.equals(key)
+			Map<String, Object> overrides = new HashMap<>();
+			// Include String values provided as defaults
+			CollectionUtils.mergePropertiesIntoMap(properties, overrides);
+			overrides.forEach((key, value) -> {
+				if (value != null && !ConsumerConfig.CLIENT_ID_CONFIG.equals(key)
 						&& !ConsumerConfig.GROUP_ID_CONFIG.equals(key)) {
 
-					Object value = entry.getValue();
-
-					if (value == null) {
-						value = properties.getProperty(key);
-					}
-
-					if (value != null) {
-						modifiedConfigs.put(key, value);
-					}
+					modifiedConfigs.put(key, value);
 				}
-			}
+			});
 			checkInaccessible(properties, modifiedConfigs);
 		}
 		return createKafkaConsumer(modifiedConfigs);
