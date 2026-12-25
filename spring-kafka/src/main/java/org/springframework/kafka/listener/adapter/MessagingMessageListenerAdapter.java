@@ -477,6 +477,7 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 		}
 		finally {
 			if (listenerError != null || result == null) {
+				currentObservation.getContext().put(RecordMessagingMessageListenerAdapter.class, Boolean.TRUE);
 				currentObservation.stop();
 			}
 		}
@@ -646,6 +647,8 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 				}
 			}
 		});
+		// The container must not stop the observation; the result callback does.
+		observation.getContext().put(RecordMessagingMessageListenerAdapter.class, Boolean.TRUE);
 	}
 
 	/**

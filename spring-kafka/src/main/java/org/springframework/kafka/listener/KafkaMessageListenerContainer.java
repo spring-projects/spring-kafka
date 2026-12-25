@@ -3206,6 +3206,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 			observation.start();
 			Observation.Scope observationScope = observation.openScope();
+			Throwable failure = null;
 			// We cannot use 'try-with-resource' because the resource is closed just before catch block
 			try {
 				invokeOnMessage(cRecord);
@@ -3217,6 +3218,9 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 				recordInterceptAfter(cRecord, e);
 				if (!this.isListenerAdapterObservationAware) {
 					observation.error(e);
+				}
+				else {
+					failure = ErrorHandlingUtils.findRootCause(e);
 				}
 				if (this.commonErrorHandler == null) {
 					throw e;
@@ -3242,11 +3246,12 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					throw er;
 				}
 			}
+			catch (Throwable t) { // NOSONAR
+				failure = t;
+				throw t;
+			}
 			finally {
-				if (!this.isListenerAdapterObservationAware) {
-					observation.stop();
-				}
-				observationScope.close();
+				stopObservation(observation, observationScope, failure);
 			}
 			return null;
 		}
@@ -4005,6 +4010,29 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					+ "\n consumerGroupId=" + this.consumerGroupId
 					+ "\n clientIdSuffix=" + KafkaMessageListenerContainer.this.clientIdSuffix
 					+ "\n]";
+		}
+
+		@SuppressWarnings("try")
+		private void stopObservation(Observation observation, Observation.Scope scope,
+				@Nullable Throwable failure) {
+
+			try (scope) {
+				// The adapters mark an observation that they stop or leave to the result callback
+				if (observation.getContext().containsKey(RecordMessagingMessageListenerAdapter.class)) {
+					return;
+				}
+				try {
+					if (failure != null) {
+						observation.error(failure);
+					}
+				}
+				finally {
+					observation.stop();
+				}
+			}
+			catch (RuntimeException ex) {
+				this.logger.error(ex, "Failed to stop the listener observation");
+			}
 		}
 
 		private OffsetAndMetadata createOffsetAndMetadata(long offset) {
