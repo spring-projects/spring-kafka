@@ -69,6 +69,7 @@ import org.springframework.util.Assert;
  * @author Ngoc Nhan
  * @author Minju Kim
  * @author Mohit Gupta
+ * @author Aryan Mori
  *
  * @since 2.1.3
  *
@@ -463,8 +464,14 @@ public class ReplyingKafkaTemplate<K, V, R> extends KafkaTemplate<K, V> implemen
 			if (removed != null) {
 				this.logger.warn(() -> "Reply timed out for: " + KafkaUtils.format(record)
 						+ WITH_CORRELATION_ID + correlationId);
-				if (!handleTimeout(correlationId, removed)) {
-					removed.completeExceptionally(new KafkaReplyTimeoutException("Reply timed out"));
+				boolean handled = false;
+				try {
+					handled = handleTimeout(correlationId, removed);
+				}
+				finally {
+					if (!handled) {
+						removed.completeExceptionally(new KafkaReplyTimeoutException("Reply timed out"));
+					}
 				}
 			}
 		}, Instant.now().plus(replyTimeout));
@@ -547,7 +554,14 @@ public class ReplyingKafkaTemplate<K, V, R> extends KafkaTemplate<K, V> implemen
 			}
 			else {
 				boolean ok = true;
-				Exception exception = checkForErrors(record);
+				Exception exception;
+				try {
+					exception = checkForErrors(record);
+				}
+				catch (Exception ex) {
+					// The future is no longer pending, so neither a redelivery nor the timeout can complete it
+					exception = ex;
+				}
 				if (exception != null) {
 					ok = false;
 					future.completeExceptionally(exception);
