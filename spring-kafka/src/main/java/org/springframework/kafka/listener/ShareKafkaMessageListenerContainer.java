@@ -63,6 +63,8 @@ import org.springframework.kafka.event.ShareConsumerStoppingEvent;
 import org.springframework.kafka.support.KafkaUtils;
 import org.springframework.kafka.support.ShareAcknowledgment;
 import org.springframework.kafka.support.micrometer.ContainerLifecycleMicrometerHolder;
+import org.springframework.kafka.support.serializer.DeserializationException;
+import org.springframework.kafka.support.serializer.SerializationUtils;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -120,6 +122,7 @@ import org.springframework.util.StringUtils;
  * @author Junhyuk Park
  * @author João Guilherme Andrade Santos Jacinto
  * @author Karan Kumar Ratra
+ * @author Minsu Kim
  *
  * @since 4.0
  *
@@ -874,6 +877,13 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		private void invokeListener(ConsumerRecord<K, V> record,
 				@Nullable ShareConsumerAcknowledgment acknowledgment) throws Exception {
 
+			if (record.value() == null) {
+				checkDeserialization(record, KafkaUtils.VALUE_DESERIALIZER_EXCEPTION_HEADER);
+			}
+			if (record.key() == null) {
+				checkDeserialization(record, KafkaUtils.KEY_DESERIALIZER_EXCEPTION_HEADER);
+			}
+
 			if (this.genericListener instanceof AcknowledgingShareConsumerAwareMessageListener<?, ?> ackListener) {
 				@SuppressWarnings("unchecked")
 				AcknowledgingShareConsumerAwareMessageListener<K, V> typedAckListener =
@@ -885,6 +895,14 @@ public class ShareKafkaMessageListenerContainer<K, V>
 				GenericMessageListener<ConsumerRecord<K, V>> listener =
 						(GenericMessageListener<ConsumerRecord<K, V>>) this.genericListener;
 				listener.onMessage(record);
+			}
+		}
+
+		private void checkDeserialization(ConsumerRecord<K, V> record, String headerName) {
+			DeserializationException exception = SerializationUtils.getExceptionFromHeader(record, headerName,
+					this.logger);
+			if (exception != null) {
+				throw exception;
 			}
 		}
 
