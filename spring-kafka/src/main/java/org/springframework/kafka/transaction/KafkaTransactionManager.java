@@ -47,14 +47,15 @@ import org.springframework.util.Assert;
  * <p>
  * Transaction synchronization is turned off by default, as this manager might be used
  * alongside a datastore-based Spring transaction manager such as the JDBC
- * org.springframework.jdbc.datasource.DataSourceTransactionManager, which has stronger
- * needs for synchronization.
+ * {@code org.springframework.jdbc.datasource.DataSourceTransactionManager}, which has
+ * stronger needs for synchronization.
  *
  * @param <K> the key type.
  * @param <V> the value type.
  *
  * @author Gary Russell
  * @author Soby Chacko
+ * @author Geonho Park
  */
 @SuppressWarnings("serial")
 public class KafkaTransactionManager<K, V> extends AbstractPlatformTransactionManager

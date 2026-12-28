@@ -23,7 +23,7 @@ For applications running with multiple instances, the `transactionIdPrefix` must
 
 Also see xref:kafka/exactly-once.adoc[Exactly Once Semantics].
 
-Also see xref:transaction-id-prefix[`transactionIdPrefix`].
+Also see <<transaction-id-prefix,`transactionIdPrefix`>>.
 
 With Spring Boot, it is only necessary to set the `spring.kafka.producer.transaction-id-prefix` property - Spring Boot will automatically configure a `KafkaTransactionManager` bean and wire it into the listener container.
 
@@ -48,7 +48,7 @@ You must configure the `KafkaTemplate` to use the same `ProducerFactory` as the 
 [[transaction-synchronization]]
 == Transaction Synchronization
 
-This section refers to producer-only transactions (those not started by a listener container); see xref:container-transaction-manager[Using Consumer-Initiated Transactions] for information about chaining transactions when the container starts the transaction.
+This section refers to producer-only transactions (those not started by a listener container); see <<container-transaction-manager,Using Consumer-Initiated Transactions>> for information about chaining transactions when the container starts the transaction.
 
 If you want to send records to kafka and perform some database updates, you can use normal Spring transaction management with, say, a `DataSourceTransactionManager`.
 
@@ -79,7 +79,7 @@ Instead, use a `KafkaTransactionManager` in the container to start the Kafka tra
 
 See xref:tips.adoc#ex-jdbc-sync[Examples of Kafka Transactions with Other Transaction Managers] for an example application that chains JDBC and Kafka transactions.
 
-IMPORTANT: xref:retrytopic.adoc[Non-Blocking Retries] cannot combine with xref:container-transaction-manager[Container Transactions].
+IMPORTANT: xref:retrytopic.adoc[Non-Blocking Retries] cannot combine with <<container-transaction-manager,Container Transactions>>.
 When the listener code throws an exception, the container transaction commit succeeds, and the record is sent to the retryable topic.
 
 [[kafkatemplate-local-transactions]]
