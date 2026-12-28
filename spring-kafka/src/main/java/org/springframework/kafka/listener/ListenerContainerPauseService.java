@@ -132,7 +132,7 @@ public class ListenerContainerPauseService {
 	private Optional<MessageListenerContainer> getListenerContainer(String listenerId) {
 		MessageListenerContainer messageListenerContainer = Objects.requireNonNull(this.registry).getListenerContainer(listenerId); // NOSONAR
 		if (messageListenerContainer == null) {
-			LOGGER.warn(() -> "MessageListenerContainer " + listenerId + " does not exists");
+			LOGGER.warn(() -> "MessageListenerContainer " + listenerId + " does not exist");
 		}
 
 		return Optional.ofNullable(messageListenerContainer);
