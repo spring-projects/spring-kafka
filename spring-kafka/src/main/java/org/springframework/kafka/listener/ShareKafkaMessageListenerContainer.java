@@ -487,6 +487,15 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		}
 	}
 
+	ExecutorService newDispatchExecutor(@Nullable String consumerClientId) {
+		return Executors.newSingleThreadExecutor(runnable -> {
+			Thread thread = new Thread(runnable,
+					(consumerClientId != null ? consumerClientId : "share") + "-dispatch");
+			thread.setDaemon(true);
+			return thread;
+		});
+	}
+
 	/**
 	 * Represents a pending acknowledgment to be processed on the consumer thread.
 	 */
@@ -574,7 +583,6 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			this.autoRenewLocks = ContainerProperties.ShareAckMode.EXPLICIT.equals(shareAckMode)
 					&& containerProperties.isShareAutoRenewLocks();
 			this.lockRenewIntervalMs = Math.max(1, this.ackTimeoutMs / 2);
-			this.dispatchExecutor = this.autoRenewLocks ? newDispatchExecutor(consumerClientId) : null;
 
 			if (ContainerProperties.ShareAckMode.IMPLICIT.equals(shareAckMode)) {
 				ShareConsumerRecordRecoverer recoverer =
@@ -622,36 +630,45 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			// return value, so the default callback logs them instead.
 			AcknowledgementCommitCallback callback = containerProperties.getAcknowledgementCommitCallback();
 			this.reportSyncCommitFailures = this.syncShareCommits && callback == null;
-			if (callback != null) {
-				this.consumer.setAcknowledgementCommitCallback(callback);
-			}
-			else if (!this.syncShareCommits) {
-				this.consumer.setAcknowledgementCommitCallback((offsets, exception) -> {
-					if (exception != null) {
-						this.logger.error(exception, () -> "Async acknowledgement commit failed for offsets: " + offsets);
-					}
-				});
-			}
+			try {
+				if (callback != null) {
+					this.consumer.setAcknowledgementCommitCallback(callback);
+				}
+				else if (!this.syncShareCommits) {
+					this.consumer.setAcknowledgementCommitCallback((offsets, exception) -> {
+						if (exception != null) {
+							this.logger.error(exception,
+									() -> "Async acknowledgement commit failed for offsets: " + offsets);
+						}
+					});
+				}
 
-			String[] topics = containerProperties.getTopics();
-			Assert.notNull(topics,  "topics cannot be null");
-			this.consumer.subscribe(Arrays.asList(topics));
-		}
-
-		private static ExecutorService newDispatchExecutor(@Nullable String consumerClientId) {
-			return Executors.newSingleThreadExecutor(runnable -> {
-				Thread thread = new Thread(runnable,
-						(consumerClientId != null ? consumerClientId : "share") + "-dispatch");
-				thread.setDaemon(true);
-				return thread;
-			});
+				String[] topics = containerProperties.getTopics();
+				Assert.notNull(topics, "topics cannot be null");
+				this.consumer.subscribe(Arrays.asList(topics));
+				this.dispatchExecutor = this.autoRenewLocks
+						? ShareKafkaMessageListenerContainer.this.newDispatchExecutor(consumerClientId)
+						: null;
+			}
+			catch (RuntimeException | Error ex) {
+				closeConsumerQuietly();
+				throw ex;
+			}
 		}
 
 		/**
-		 * Quietly close the underlying {@link ShareConsumer} after a failed startup.
-		 * No lifecycle events are published because the consumer never reached {@code run()}.
+		 * Quietly close the underlying {@link ShareConsumer} and dispatch executor after a
+		 * failed startup. No lifecycle events are published because the consumer never
+		 * reached {@code run()}.
 		 */
 		private void closeAfterFailedStartup() {
+			if (this.dispatchExecutor != null) {
+				this.dispatchExecutor.shutdown();
+			}
+			closeConsumerQuietly();
+		}
+
+		private void closeConsumerQuietly() {
 			try {
 				this.consumer.close();
 			}
