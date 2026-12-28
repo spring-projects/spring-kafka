@@ -51,13 +51,13 @@ The following listing shows those method signatures:
 ----
 /**
  * Set up test properties for an {@code <Integer, String>} consumer.
- * @param group the group id.
- * @param autoCommit the auto commit.
  * @param embeddedKafka a {@link EmbeddedKafkaBroker} instance.
+ * @param group the group id.
+ * @param autoCommit whether to enable auto-commit.
  * @return the properties.
  */
-public static Map<String, Object> consumerProps(String group, String autoCommit,
-                                       EmbeddedKafkaBroker embeddedKafka) { ... }
+public static Map<String, Object> consumerProps(EmbeddedKafkaBroker embeddedKafka,
+                                       String group, boolean autoCommit) { ... }
 
 /**
  * Set up test properties for an {@code <Integer, String>} producer.
@@ -90,7 +90,7 @@ The following example shows how to use it:
 
 [source, java]
 ----
-Map<String, Object> consumerProps = KafkaTestUtils.consumerProps("testT", "false", embeddedKafka);
+Map<String, Object> consumerProps = KafkaTestUtils.consumerProps(embeddedKafka, "testT", false);
 DefaultKafkaConsumerFactory<Integer, String> cf = new DefaultKafkaConsumerFactory<>(consumerProps);
 Consumer<Integer, String> consumer = cf.createConsumer();
 embeddedKafka.consumeFromAllEmbeddedTopics(consumer);
@@ -265,7 +265,7 @@ public class KafkaStreamsTests {
 
     @Test
     void someTest() {
-        Map<String, Object> consumerProps = KafkaTestUtils.consumerProps("testGroup", "true", this.embeddedKafka);
+        Map<String, Object> consumerProps = KafkaTestUtils.consumerProps(this.embeddedKafka, "testGroup", true);
         consumerProps.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         ConsumerFactory<Integer, String> cf = new DefaultKafkaConsumerFactory<>(consumerProps);
         Consumer<Integer, String> consumer = cf.createConsumer();
@@ -535,8 +535,8 @@ public class KafkaTemplateTests {
 
     @Test
     public void testTemplate() throws Exception {
-        Map<String, Object> consumerProps = KafkaTestUtils.consumerProps("testT", "false",
-            embeddedKafka);
+        Map<String, Object> consumerProps = KafkaTestUtils.consumerProps(embeddedKafka,
+            "testT", false);
         DefaultKafkaConsumerFactory<Integer, String> cf =
                             new DefaultKafkaConsumerFactory<>(consumerProps);
         ContainerProperties containerProperties = new ContainerProperties(TEMPLATE_TOPIC);
