@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
  * @author Ivan Ponomarev
  * @author Artem Bilan
  * @author Soby Chacko
+ * @author Nguyen Ngoc Tan
  *
  * @since 2.2.4
  */
@@ -92,7 +93,7 @@ class KafkaStreamBrancherTests {
 	@Test
 	@SuppressWarnings({ "unchecked", "rawtypes" })
 	void onTopOfCanBeReusedWithoutDuplicatingDefaultBranch() {
-		Predicate p1 = mock(Predicate.class);
+		Predicate p1 = mock();
 		Consumer consumer = ks -> { };
 		Consumer consumerDefault = ks -> { };
 
@@ -101,8 +102,8 @@ class KafkaStreamBrancherTests {
 				.defaultBranch(consumerDefault);
 
 		for (int i = 0; i < 2; i++) {
-			KStream input = mock(KStream.class);
-			BranchedKStream branchedKStream = mock(BranchedKStream.class);
+			KStream input = mock();
+			BranchedKStream branchedKStream = mock();
 			given(input.split()).willReturn(branchedKStream);
 			given(branchedKStream.branch(any(), any())).willReturn(branchedKStream);
 
