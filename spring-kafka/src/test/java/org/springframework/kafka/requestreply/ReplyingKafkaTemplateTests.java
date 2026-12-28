@@ -23,6 +23,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
 import io.micrometer.observation.Observation;
@@ -112,6 +113,7 @@ import static org.mockito.Mockito.verify;
  * @author Minju Kim
  * @author Mohit Gupta
  * @author WooSeung Kim
+ * @author Aryan Mori
  *
  * @since 2.1.3
  *
@@ -964,6 +966,84 @@ public class ReplyingKafkaTemplateTests {
 		}
 	}
 
+	@Test
+	void replyFutureCompletesExceptionallyWhenReplyErrorCheckerThrows() throws Exception {
+		AtomicReference<byte[]> correlation = new AtomicReference<>();
+		ProducerFactory<Integer, String> pf = mock();
+		Producer<Integer, String> producer = mock();
+		willAnswer(invocation -> {
+			ProducerRecord<Integer, String> rec = invocation.getArgument(0);
+			correlation.set(rec.headers().lastHeader(KafkaHeaders.CORRELATION_ID).value());
+			return new CompletableFuture<>();
+		}).given(producer).send(any(), any());
+		given(pf.createProducer()).willReturn(producer);
+		GenericMessageListenerContainer<Integer, String> container = mock();
+		given(container.getContainerProperties()).willReturn(new ContainerProperties("replies"));
+		given(container.getListenerId()).willReturn("replies");
+		ReplyingKafkaTemplate<Integer, String, String> template = new ReplyingKafkaTemplate<>(pf, container);
+		template.setDefaultReplyTimeout(Duration.ofSeconds(30));
+		template.setReplyErrorChecker(record -> {
+			org.apache.kafka.common.header.Header error = record.headers().lastHeader("serverSentAnError");
+			return error != null ? new IllegalStateException(new String(error.value())) : null;
+		});
+		template.start();
+		try {
+			RequestReplyFuture<Integer, String, String> failed =
+					template.sendAndReceive(new ProducerRecord<>("requests", 0, 1, "request1"));
+			ConsumerRecord<Integer, String> badReply = new ConsumerRecord<>("replies", 0, 0L, null, "reply1");
+			badReply.headers().add(new RecordHeader(KafkaHeaders.CORRELATION_ID, correlation.get()));
+			badReply.headers().add(new RecordHeader("serverSentAnError", null));
+			RequestReplyFuture<Integer, String, String> successful =
+					template.sendAndReceive(new ProducerRecord<>("requests", 0, 1, "request2"));
+			ConsumerRecord<Integer, String> goodReply = new ConsumerRecord<>("replies", 0, 1L, null, "reply2");
+			goodReply.headers().add(new RecordHeader(KafkaHeaders.CORRELATION_ID, correlation.get()));
+
+			template.onMessage(List.of(badReply, goodReply));
+
+			assertThatExceptionOfType(ExecutionException.class)
+					.isThrownBy(() -> failed.get(10, TimeUnit.SECONDS))
+					.withCauseInstanceOf(NullPointerException.class);
+			assertThat(successful.get(10, TimeUnit.SECONDS)).isSameAs(goodReply);
+		}
+		finally {
+			template.stop();
+			template.destroy();
+		}
+	}
+
+	@SuppressWarnings({ "rawtypes", "unchecked" })
+	@Test
+	void aggregateFutureCompletesExceptionallyWhenReleaseStrategyThrowsOnTimeout() {
+		AtomicReference<byte[]> correlation = new AtomicReference<>();
+		AtomicReference<Runnable> timeout = new AtomicReference<>();
+		IllegalStateException strategyFailure = new IllegalStateException("release strategy failed");
+		AggregatingReplyingKafkaTemplate template = mockAggregatingTemplate(correlation, timeout,
+				(list, isTimeout) -> {
+					if (isTimeout) {
+						throw strategyFailure;
+					}
+					return false;
+				});
+		template.setReturnPartialOnTimeout(true);
+		try {
+			RequestReplyFuture future = template.sendAndReceive(new ProducerRecord("requests", null, "request"));
+			ConsumerRecord record = new ConsumerRecord("replies", 0, 0L, null, "reply");
+			record.headers().add(new RecordHeader(KafkaHeaders.CORRELATION_ID, correlation.get()));
+			Consumer consumer = mock();
+			template.onMessage(List.of(record), consumer);
+
+			assertThatIllegalStateException().isThrownBy(() -> timeout.get().run()).isSameAs(strategyFailure);
+
+			assertThatExceptionOfType(ExecutionException.class)
+					.isThrownBy(() -> future.get(10, TimeUnit.SECONDS))
+					.withCauseInstanceOf(KafkaReplyTimeoutException.class);
+		}
+		finally {
+			template.stop();
+			template.destroy();
+		}
+	}
+
 	private static void onReplyDelivery(ReplyingKafkaTemplate<?, ?, ?> template, Runnable action) {
 		ObservationRegistry observationRegistry = ObservationRegistry.create();
 		observationRegistry.observationConfig().observationHandler(new ObservationHandler<Observation.Context>() {
@@ -986,6 +1066,13 @@ public class ReplyingKafkaTemplateTests {
 	private AggregatingReplyingKafkaTemplate mockAggregatingTemplate(AtomicReference<byte[]> correlation,
 			AtomicReference<Runnable> timeout, int releaseSize) {
 
+		return mockAggregatingTemplate(correlation, timeout, (list, isTimeout) -> list.size() == releaseSize);
+	}
+
+	@SuppressWarnings({ "rawtypes", "unchecked" })
+	private AggregatingReplyingKafkaTemplate mockAggregatingTemplate(AtomicReference<byte[]> correlation,
+			AtomicReference<Runnable> timeout, BiPredicate<List<ConsumerRecord>, Boolean> releaseStrategy) {
+
 		GenericMessageListenerContainer container = mock();
 		ContainerProperties properties = new ContainerProperties("replies");
 		properties.setAckMode(AckMode.MANUAL);
@@ -1006,7 +1093,7 @@ public class ReplyingKafkaTemplateTests {
 			return scheduled;
 		});
 		AggregatingReplyingKafkaTemplate template = new AggregatingReplyingKafkaTemplate(pf, container,
-				(list, isTimeout) -> ((List) list).size() == releaseSize);
+				releaseStrategy);
 		template.setTaskScheduler(scheduler);
 		template.setDefaultReplyTimeout(Duration.ofSeconds(30));
 		template.start();
