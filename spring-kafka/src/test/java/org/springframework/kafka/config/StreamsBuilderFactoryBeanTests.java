@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -120,7 +121,7 @@ public class StreamsBuilderFactoryBeanTests {
 		KafkaStreams kafkaStreams = streamsBuilderFactoryBean.getKafkaStreams();
 		StreamsConfig streamsConfig = KafkaTestUtils.getPropertyValue(kafkaStreams, "applicationConfigs", StreamsConfig.class);
 		assertThat(streamsConfig.getString(StreamsConfig.GROUP_PROTOCOL_CONFIG))
-				.isEqualTo(testGroupProtocol.name().toLowerCase());
+				.isEqualTo(testGroupProtocol.name().toLowerCase(Locale.ROOT));
 	}
 
 	@Test

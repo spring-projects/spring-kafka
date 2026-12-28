@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -393,7 +394,7 @@ public class StreamsBuilderFactoryBean extends AbstractFactoryBean<StreamsBuilde
 					}
 					if (this.groupProtocol != null) {
 						String rawGroupProtocol = (String) this.properties.get(StreamsConfig.GROUP_PROTOCOL_CONFIG);
-						String configuredGroupProtocol = this.groupProtocol.name().toLowerCase();
+						String configuredGroupProtocol = this.groupProtocol.name().toLowerCase(Locale.ROOT);
 						if (rawGroupProtocol != null && !rawGroupProtocol.equals(configuredGroupProtocol)) {
 							LOGGER.warn(String.format("Property `group.protocol=%s` will be overridden by %s ",
 									rawGroupProtocol, configuredGroupProtocol));
