@@ -7,7 +7,8 @@ package org.springframework.kafka.support.serializer;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.util.HashMap;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -34,6 +35,7 @@ import org.springframework.util.StringUtils;
  * @author Borahm Lee
  * @author Rene Choi
  * @author sjack z
+ * @author Kanaiya Thacker
  *
  * @since 2.8
  *
@@ -71,7 +73,7 @@ public abstract class DelegatingByTopicSerialization<T extends Closeable> implem
 	 */
 	public static final String CASE_SENSITIVE = "spring.kafka.value.serialization.bytopic.case.insensitive";
 
-	private final Map<Pattern, T> delegates = new ConcurrentHashMap<>();
+	private final Map<Pattern, T> delegates = Collections.synchronizedMap(new LinkedHashMap<>());
 
 	private final Set<String> patterns = ConcurrentHashMap.newKeySet();
 
@@ -214,7 +216,7 @@ public abstract class DelegatingByTopicSerialization<T extends Closeable> implem
 
 	private Map<Pattern, T> createDelegates(String mappings, Map<String, ?> configs, boolean isKey) {
 
-		Map<Pattern, T> delegateMap = new HashMap<>();
+		Map<Pattern, T> delegateMap = new LinkedHashMap<>();
 		String[] array = StringUtils.commaDelimitedListToStringArray(mappings);
 		for (String entry : array) {
 			String[] split = entry.split(":");
@@ -281,12 +283,14 @@ public abstract class DelegatingByTopicSerialization<T extends Closeable> implem
 
 	@Nullable
 	public T removeDelegate(Pattern pattern) {
-		T removed = this.delegates.remove(pattern);
-		if (removed != null && this.delegates.keySet().stream()
-				.noneMatch(candidate -> candidate.pattern().equals(pattern.pattern()))) {
-			this.patterns.remove(pattern.pattern());
+		synchronized (this.delegates) {
+			T removed = this.delegates.remove(pattern);
+			if (removed != null && this.delegates.keySet().stream()
+					.noneMatch(candidate -> candidate.pattern().equals(pattern.pattern()))) {
+				this.patterns.remove(pattern.pattern());
+			}
+			return removed;
 		}
-		return removed;
 	}
 
 	/**
@@ -296,10 +300,12 @@ public abstract class DelegatingByTopicSerialization<T extends Closeable> implem
 	 */
 	protected T findDelegate(String topic) {
 		T delegate = null;
-		for (Entry<Pattern, T> entry : this.delegates.entrySet()) {
-			if (entry.getKey().matcher(topic).matches()) {
-				delegate = entry.getValue();
-				break;
+		synchronized (this.delegates) {
+			for (Entry<Pattern, T> entry : this.delegates.entrySet()) {
+				if (entry.getKey().matcher(topic).matches()) {
+					delegate = entry.getValue();
+					break;
+				}
 			}
 		}
 		if (delegate == null) {
