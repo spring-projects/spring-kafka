@@ -81,6 +81,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -1238,6 +1239,52 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 				.isThrownBy(container::start)
 				.withMessage("failed to create consumer");
 		assertThat(failedEvent.get()).isNotNull();
+	}
+
+	@Test
+	void shouldCloseConsumerWhenSubscribeFailsDuringStartup() {
+		given(shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of());
+		ShareConsumer<String, String> consumer = mock();
+		given(shareConsumerFactory.createShareConsumer(any(), any(), any())).willReturn(consumer);
+		doThrow(new RuntimeException("failed to subscribe")).when(consumer).subscribe(any(Collection.class));
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setShareAckMode(ShareAckMode.EXPLICIT);
+		containerProperties.setShareAutoRenewLocks(true);
+		containerProperties.setMessageListener(messageListener);
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(shareConsumerFactory, containerProperties);
+
+		assertThatExceptionOfType(RuntimeException.class)
+				.isThrownBy(container::start)
+				.withMessage("failed to subscribe");
+		verify(consumer).close();
+	}
+
+	@Test
+	void shouldCloseBuiltConsumersWhenLaterConsumerFailsDuringStartup() {
+		given(shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of());
+		ShareConsumer<String, String> firstConsumer = mock();
+		ShareConsumer<String, String> secondConsumer = mock();
+		given(shareConsumerFactory.createShareConsumer(any(), any(), any()))
+				.willReturn(firstConsumer, secondConsumer);
+		doThrow(new RuntimeException("failed to subscribe")).when(secondConsumer).subscribe(any(Collection.class));
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setShareAckMode(ShareAckMode.EXPLICIT);
+		containerProperties.setShareAutoRenewLocks(true);
+		containerProperties.setMessageListener(messageListener);
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(shareConsumerFactory, containerProperties);
+		container.setConcurrency(2);
+
+		assertThatExceptionOfType(RuntimeException.class)
+				.isThrownBy(container::start)
+				.withMessage("failed to subscribe");
+		verify(firstConsumer).close();
+		verify(secondConsumer).close();
 	}
 
 	@Test

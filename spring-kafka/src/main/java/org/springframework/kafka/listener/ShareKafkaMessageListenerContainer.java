@@ -574,68 +574,84 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			this.autoRenewLocks = ContainerProperties.ShareAckMode.EXPLICIT.equals(shareAckMode)
 					&& containerProperties.isShareAutoRenewLocks();
 			this.lockRenewIntervalMs = Math.max(1, this.ackTimeoutMs / 2);
-			this.dispatchExecutor = this.autoRenewLocks ? newDispatchExecutor(consumerClientId) : null;
 
-			if (ContainerProperties.ShareAckMode.IMPLICIT.equals(shareAckMode)) {
-				ShareConsumerRecordRecoverer recoverer =
-						ShareKafkaMessageListenerContainer.this.getShareConsumerRecordRecoverer();
-				if (ShareConsumerRecordRecoverer.REJECTING != recoverer) {
-					this.logger.warn("A custom ShareConsumerRecordRecoverer is configured but its acknowledgment "
-							+ "decision will be ignored in ShareAckMode.IMPLICIT — all records are always "
-							+ "ACCEPTed by the broker regardless of processing outcome.");
-				}
-				Object configured = ShareKafkaMessageListenerContainer.this.shareConsumerFactory
-						.getConfigurationProperties()
-						.get(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG);
-				if (configured != null && ShareAcknowledgementMode.EXPLICIT.name().equalsIgnoreCase(configured.toString())) {
-					this.logger.warn("Factory configuration has share.acknowledgement.mode=explicit "
-							+ "but ShareAckMode.IMPLICIT is active; the container will "
-							+ "override it with implicit mode. To use explicit mode, set "
-							+ "ShareAckMode.EXPLICIT or ShareAckMode.MANUAL on the container properties instead.");
-				}
-				consumerProperties.put(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG,
-						ShareAcknowledgementMode.IMPLICIT.name());
-				this.consumer = ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
-						groupId, consumerClientId, consumerProperties);
-			}
-			else {
-				// EXPLICIT and MANUAL both use Kafka client explicit mode so the container
-				// has full per-record acknowledgment control.
-				Object configured = ShareKafkaMessageListenerContainer.this.shareConsumerFactory
-						.getConfigurationProperties()
-						.get(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG);
-				if (configured != null && ShareAcknowledgementMode.IMPLICIT.name().equalsIgnoreCase(configured.toString())) {
-					this.logger.warn("Factory configuration has share.acknowledgement.mode=implicit "
-							+ "but ShareAckMode." + shareAckMode + " is active; the container will "
-							+ "override it with explicit mode. To use implicit mode, set "
-							+ "ShareAckMode.IMPLICIT on the container properties instead.");
-				}
-				consumerProperties.put(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG,
-						ShareAcknowledgementMode.EXPLICIT.name());
-				this.consumer = ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
-						groupId, consumerClientId, consumerProperties);
-			}
-
-			// Register acknowledgement commit callback.
-			// Sync commitSync() reports per-partition failures in its return value, not via a callback
-			// and not by throwing. Log those when the user has no callback. Async commits have no
-			// return value, so the default callback logs them instead.
-			AcknowledgementCommitCallback callback = containerProperties.getAcknowledgementCommitCallback();
-			this.reportSyncCommitFailures = this.syncShareCommits && callback == null;
-			if (callback != null) {
-				this.consumer.setAcknowledgementCommitCallback(callback);
-			}
-			else if (!this.syncShareCommits) {
-				this.consumer.setAcknowledgementCommitCallback((offsets, exception) -> {
-					if (exception != null) {
-						this.logger.error(exception, () -> "Async acknowledgement commit failed for offsets: " + offsets);
+			ShareConsumer<K, V> createdConsumer = null;
+			try {
+				if (ContainerProperties.ShareAckMode.IMPLICIT.equals(shareAckMode)) {
+					ShareConsumerRecordRecoverer recoverer =
+							ShareKafkaMessageListenerContainer.this.getShareConsumerRecordRecoverer();
+					if (ShareConsumerRecordRecoverer.REJECTING != recoverer) {
+						this.logger.warn("A custom ShareConsumerRecordRecoverer is configured but its acknowledgment "
+								+ "decision will be ignored in ShareAckMode.IMPLICIT — all records are always "
+								+ "ACCEPTed by the broker regardless of processing outcome.");
 					}
-				});
-			}
+					Object configured = ShareKafkaMessageListenerContainer.this.shareConsumerFactory
+							.getConfigurationProperties()
+							.get(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG);
+					if (configured != null && ShareAcknowledgementMode.EXPLICIT.name().equalsIgnoreCase(configured.toString())) {
+						this.logger.warn("Factory configuration has share.acknowledgement.mode=explicit "
+								+ "but ShareAckMode.IMPLICIT is active; the container will "
+								+ "override it with implicit mode. To use explicit mode, set "
+								+ "ShareAckMode.EXPLICIT or ShareAckMode.MANUAL on the container properties instead.");
+					}
+					consumerProperties.put(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG,
+							ShareAcknowledgementMode.IMPLICIT.name());
+					this.consumer = createdConsumer = ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
+							groupId, consumerClientId, consumerProperties);
+				}
+				else {
+					// EXPLICIT and MANUAL both use Kafka client explicit mode so the container
+					// has full per-record acknowledgment control.
+					Object configured = ShareKafkaMessageListenerContainer.this.shareConsumerFactory
+							.getConfigurationProperties()
+							.get(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG);
+					if (configured != null && ShareAcknowledgementMode.IMPLICIT.name().equalsIgnoreCase(configured.toString())) {
+						this.logger.warn("Factory configuration has share.acknowledgement.mode=implicit "
+								+ "but ShareAckMode." + shareAckMode + " is active; the container will "
+								+ "override it with explicit mode. To use implicit mode, set "
+								+ "ShareAckMode.IMPLICIT on the container properties instead.");
+					}
+					consumerProperties.put(ConsumerConfig.SHARE_ACKNOWLEDGEMENT_MODE_CONFIG,
+							ShareAcknowledgementMode.EXPLICIT.name());
+					this.consumer = createdConsumer = ShareKafkaMessageListenerContainer.this.shareConsumerFactory.createShareConsumer(
+							groupId, consumerClientId, consumerProperties);
+				}
 
-			String[] topics = containerProperties.getTopics();
-			Assert.notNull(topics,  "topics cannot be null");
-			this.consumer.subscribe(Arrays.asList(topics));
+				// Register acknowledgement commit callback.
+				// Sync commitSync() reports per-partition failures in its return value, not via a callback
+				// and not by throwing. Log those when the user has no callback. Async commits have no
+				// return value, so the default callback logs them instead.
+				AcknowledgementCommitCallback callback = containerProperties.getAcknowledgementCommitCallback();
+				this.reportSyncCommitFailures = this.syncShareCommits && callback == null;
+				if (callback != null) {
+					this.consumer.setAcknowledgementCommitCallback(callback);
+				}
+				else if (!this.syncShareCommits) {
+					this.consumer.setAcknowledgementCommitCallback((offsets, exception) -> {
+						if (exception != null) {
+							this.logger.error(exception, () -> "Async acknowledgement commit failed for offsets: " + offsets);
+						}
+					});
+				}
+
+				String[] topics = containerProperties.getTopics();
+				Assert.notNull(topics,  "topics cannot be null");
+				this.consumer.subscribe(Arrays.asList(topics));
+				// Only create the dispatch executor once startup has succeeded so far,
+				// so a failed startup cannot leak it.
+				this.dispatchExecutor = this.autoRenewLocks ? newDispatchExecutor(consumerClientId) : null;
+			}
+			catch (RuntimeException | Error ex) {
+				if (createdConsumer != null) {
+					try {
+						createdConsumer.close();
+					}
+					catch (Exception closeEx) {
+						this.logger.error(closeEx, "Failed to close share consumer after startup failure");
+					}
+				}
+				throw ex;
+			}
 		}
 
 		private static ExecutorService newDispatchExecutor(@Nullable String consumerClientId) {
@@ -652,6 +668,9 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		 * No lifecycle events are published because the consumer never reached {@code run()}.
 		 */
 		private void closeAfterFailedStartup() {
+			if (this.dispatchExecutor != null) {
+				this.dispatchExecutor.shutdown();
+			}
 			try {
 				this.consumer.close();
 			}
