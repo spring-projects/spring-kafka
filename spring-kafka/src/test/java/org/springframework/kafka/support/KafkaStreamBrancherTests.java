@@ -20,12 +20,14 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
  * @author Ivan Ponomarev
  * @author Artem Bilan
  * @author Soby Chacko
+ * @author Nguyen Ngoc Tan
  *
  * @since 2.2.4
  */
@@ -86,5 +88,29 @@ class KafkaStreamBrancherTests {
 		verify(branchedKStream).branch(eq(p1), any());
 		verify(branchedKStream).branch(eq(p2), any());
 		verify(branchedKStream).branch(argThat(pred -> pred != p1 && pred != p2), any());
+	}
+
+	@Test
+	@SuppressWarnings({ "unchecked", "rawtypes" })
+	void onTopOfCanBeReusedWithoutDuplicatingDefaultBranch() {
+		Predicate p1 = mock();
+		Consumer consumer = ks -> { };
+		Consumer consumerDefault = ks -> { };
+
+		KafkaStreamBrancher brancher = new KafkaStreamBrancher()
+				.branch(p1, consumer)
+				.defaultBranch(consumerDefault);
+
+		for (int i = 0; i < 2; i++) {
+			KStream input = mock();
+			BranchedKStream branchedKStream = mock();
+			given(input.split()).willReturn(branchedKStream);
+			given(branchedKStream.branch(any(), any())).willReturn(branchedKStream);
+
+			brancher.onTopOf(input);
+
+			// one explicit branch plus exactly one default branch per call
+			verify(branchedKStream, times(2)).branch(any(), any());
+		}
 	}
 }
