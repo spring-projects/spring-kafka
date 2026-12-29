@@ -58,11 +58,14 @@ class RetryingDeserializerTests {
 
 			@Override
 			public String deserialize(String topic, Headers headers, ByteBuffer data) {
+				assertThat(data.position()).isEqualTo(1);
+				assertThat(data.limit()).isEqualTo(4);
+				assertThat(data.order()).isEqualTo(ByteOrder.LITTLE_ENDIAN);
 				if (this.n++ == 0) {
 					data.get();
+					data.limit(3);
 					throw new IllegalStateException("Transient failure after reading one byte");
 				}
-				assertThat(data.order()).isEqualTo(ByteOrder.LITTLE_ENDIAN);
 				return StandardCharsets.UTF_8.decode(data).toString();
 			}
 
@@ -70,6 +73,16 @@ class RetryingDeserializerTests {
 		RetryPolicy policy = RetryPolicy.builder().maxRetries(1).delay(Duration.ZERO).build();
 		try (var deserializer = new RetryingDeserializer<>(delegate, new RetryTemplate(policy))) {
 			assertThat(deserializer.deserialize("foo", new RecordHeaders(), input)).isEqualTo("123");
+		}
+	}
+
+	@Test
+	void passesNullByteBufferToDelegate() {
+		Deserializer<String> delegate = mock();
+		RecordHeaders headers = new RecordHeaders();
+		try (var deserializer = new RetryingDeserializer<>(delegate, new RetryTemplate())) {
+			assertThat(deserializer.deserialize("foo", headers, (ByteBuffer) null)).isNull();
+			verify(delegate).deserialize("foo", headers, (ByteBuffer) null);
 		}
 	}
 
