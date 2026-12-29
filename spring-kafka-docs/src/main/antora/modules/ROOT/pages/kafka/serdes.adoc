@@ -319,10 +319,10 @@ To configure using properties, use the following syntax:
 [source, java]
 ----
 producerProps.put(DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
-    "thing1:com.example.MyThing1Serializer, thing2:com.example.MyThing2Serializer")
+    "thing1:com.example.MyThing1Serializer, thing2:com.example.MyThing2Serializer");
 
-consumerProps.put(DelegatingDeserializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
-    "thing1:com.example.MyThing1Deserializer, thing2:com.example.MyThing2Deserializer")
+consumerProps.put(DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
+    "thing1:com.example.MyThing1Deserializer, thing2:com.example.MyThing2Deserializer");
 ----
 
 Producers would then set the `DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR` header to `thing1` or `thing2`.
@@ -340,9 +340,9 @@ If you relied on that behavior, records for these types are now returned as raw 
 
 [source, java]
 ----
-consumerProps.put(DelegatingDeserializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
+consumerProps.put(DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
     "java.lang.Long:org.apache.kafka.common.serialization.LongDeserializer, "
-        + "java.lang.String:org.apache.kafka.common.serialization.StringDeserializer")
+        + "java.lang.String:org.apache.kafka.common.serialization.StringDeserializer");
 ----
 
 For a `ByteBuffer`, the serializer sets the header to the class name of the concrete buffer (for example, `java.nio.HeapByteBuffer`), so use that class name as the selector.
