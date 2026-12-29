@@ -6,7 +6,9 @@
 package org.springframework.kafka.support.serializer;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -17,6 +19,7 @@ import org.apache.kafka.common.utils.Utils;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.core.retry.RetryException;
+import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +48,29 @@ class RetryingDeserializerTests {
 		ByteBuffer byteBuffer = StandardCharsets.UTF_8.encode("byteBuffer");
 		assertThat(rdes.deserialize("foo", new RecordHeaders(), byteBuffer)).isEqualTo("byteBuffer");
 		rdes.close();
+	}
+
+	@Test
+	void retryPreservesByteBufferRangeAndOrder() {
+		ByteBuffer input = StandardCharsets.UTF_8.encode("x123y").order(ByteOrder.LITTLE_ENDIAN);
+		input.position(1).limit(4);
+		Deserializer<String> delegate = new Deser() {
+
+			@Override
+			public String deserialize(String topic, Headers headers, ByteBuffer data) {
+				if (this.n++ == 0) {
+					data.get();
+					throw new IllegalStateException("Transient failure after reading one byte");
+				}
+				assertThat(data.order()).isEqualTo(ByteOrder.LITTLE_ENDIAN);
+				return StandardCharsets.UTF_8.decode(data).toString();
+			}
+
+		};
+		RetryPolicy policy = RetryPolicy.builder().maxRetries(1).delay(Duration.ZERO).build();
+		try (var deserializer = new RetryingDeserializer<>(delegate, new RetryTemplate(policy))) {
+			assertThat(deserializer.deserialize("foo", new RecordHeaders(), input)).isEqualTo("123");
+		}
 	}
 
 	@Test
