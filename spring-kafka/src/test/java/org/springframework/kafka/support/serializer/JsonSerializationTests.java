@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -35,6 +36,8 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.type.TypeFactory;
 
 import org.springframework.beans.DirectFieldAccessor;
+import org.springframework.core.retry.RetryPolicy;
+import org.springframework.core.retry.RetryTemplate;
 import org.springframework.kafka.support.mapping.DefaultJacksonJavaTypeMapper;
 import org.springframework.kafka.support.mapping.JacksonJavaTypeMapper;
 import org.springframework.kafka.support.serializer.testentities.DummyEntity;
@@ -180,6 +183,33 @@ public class JsonSerializationTests {
 		assertThat(deser.deserialize(topic, "{\"intValue\":1,\"extra\":2}".getBytes()))
 				.isInstanceOf(DummyEntity.class);
 		deser.close();
+	}
+
+	@Test
+	void retryKeepsTheDeclaredTypeAfterJsonReadFailure() {
+		Headers headers = new RecordHeaders();
+		headers.add("__TypeId__", Integer.class.getName().getBytes(StandardCharsets.UTF_8));
+		// Without the type header, the retry would read this value as a Long.
+		byte[] data = this.jsonWriter.serialize(this.topic, (long) Integer.MAX_VALUE + 1);
+		RetryPolicy policy = RetryPolicy.builder().maxRetries(1).delay(Duration.ZERO).build();
+		try (var retry = new RetryingDeserializer<>(new JacksonJsonDeserializer<>(Object.class),
+				new RetryTemplate(policy))) {
+
+			assertThatExceptionOfType(SerializationException.class)
+					.isThrownBy(() -> retry.deserialize(this.topic, headers, data));
+			assertThat(headers.lastHeader("__TypeId__")).isNotNull();
+		}
+	}
+
+	@Test
+	void removesTypeHeadersAfterSuccessfulJsonRead() {
+		Headers headers = new RecordHeaders();
+		byte[] data = this.jsonWriter.serialize(this.topic, headers, 42);
+		assertThat(headers.lastHeader("__TypeId__")).isNotNull();
+		try (var reader = new JacksonJsonDeserializer<>()) {
+			assertThat(reader.deserialize(this.topic, headers, data)).isEqualTo(42);
+			assertThat(headers.lastHeader("__TypeId__")).isNull();
+		}
 	}
 
 	@Test

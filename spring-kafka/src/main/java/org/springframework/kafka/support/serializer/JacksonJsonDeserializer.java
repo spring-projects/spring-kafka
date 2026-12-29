@@ -337,7 +337,8 @@ public class JacksonJsonDeserializer<T> implements Deserializer<T> {
 	}
 
 	/**
-	 * Set to false to retain type information headers after deserialization.
+	 * Set to false to retain type information headers after successful deserialization.
+	 * If the JSON read fails, the headers remain available for a retry.
 	 * Default true.
 	 * @param removeTypeHeaders true to remove headers.
 	 */
@@ -572,19 +573,21 @@ public class JacksonJsonDeserializer<T> implements Deserializer<T> {
 		if (javaType != null) {
 			deserReader = this.jsonMapper.readerFor(javaType);
 		}
-		if (this.removeTypeHeaders) {
-			this.typeMapper.removeHeaders(headers);
-		}
 		if (deserReader == null) {
 			deserReader = this.reader;
 		}
 		Assert.state(deserReader != null, "No type information in headers and no default type provided");
+		T result;
 		try {
-			return deserReader.readValue(data);
+			result = deserReader.readValue(data);
 		}
 		catch (Exception ex) {
 			throw new SerializationException("Can't deserialize data from topic [" + topic + "]", ex);
 		}
+		if (this.removeTypeHeaders) {
+			this.typeMapper.removeHeaders(headers);
+		}
+		return result;
 	}
 
 	@Override
