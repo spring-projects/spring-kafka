@@ -1863,7 +1863,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		private @Nullable ConsumerRecords<K, V> doPoll() {
 			ConsumerRecords<K, V> records;
-			if (this.isBatchListener && this.subBatchPerPartition) {
+			if (this.isBatchListener && this.subBatchPerPartition && this.remainingRecords == null) {
 				if (this.batchIterator == null) {
 					this.lastBatch = pollConsumer();
 					savePositionsIfNeeded(this.lastBatch);
@@ -1875,12 +1875,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 						this.batchIterator = this.lastBatch.partitions().iterator();
 					}
 				}
-				TopicPartition next = this.batchIterator.next();
-				List<ConsumerRecord<K, V>> subBatch = Objects.requireNonNull(this.lastBatch).records(next);
-				records = new ConsumerRecords<>(Collections.singletonMap(next, subBatch), Map.of());
-				if (!this.batchIterator.hasNext()) {
-					this.batchIterator = null;
-				}
+				records = nextSubBatch(this.batchIterator);
 			}
 			else {
 				records = pollConsumer();
@@ -1902,7 +1897,11 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 						resubmitted = true;
 					}
 				}
-				if (!resubmitted || this.isBatchListener) {
+				if (resubmitted && this.isBatchListener && this.subBatchPerPartition) {
+					// keep the offsets of the other sub batches from the same poll
+					trackOffsets(records);
+				}
+				else if (!resubmitted || this.isBatchListener) {
 					// the offsets of resubmitted records are still tracked from their original poll;
 					// capturing them again would drop pending async acks for other partitions.
 					// A batch error handler commits the records before the failed one without
@@ -1910,8 +1909,20 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					captureOffsets(records);
 				}
 				checkRebalanceCommits();
+				if (!resubmitted && this.isBatchListener && this.subBatchPerPartition && records.count() > 0) {
+					// the remaining records were revoked during the poll
+					this.lastBatch = records;
+					records = nextSubBatch(records.partitions().iterator());
+				}
 			}
 			return records;
+		}
+
+		private ConsumerRecords<K, V> nextSubBatch(Iterator<TopicPartition> partitions) {
+			TopicPartition next = partitions.next();
+			List<ConsumerRecord<K, V>> subBatch = Objects.requireNonNull(this.lastBatch).records(next);
+			this.batchIterator = partitions.hasNext() ? partitions : null;
+			return new ConsumerRecords<>(Collections.singletonMap(next, subBatch), Map.of());
 		}
 
 		private ConsumerRecords<K, V> pollConsumer() {
@@ -1934,10 +1945,16 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			if (this.offsetsInThisBatch != null && records.count() > 0) {
 				this.offsetsInThisBatch.clear();
 				Objects.requireNonNull(this.deferredOffsets).clear();
+				trackOffsets(records);
+			}
+		}
+
+		private synchronized void trackOffsets(ConsumerRecords<K, V> records) {
+			if (this.offsetsInThisBatch != null) {
 				records.partitions().forEach(part -> {
 					LinkedList<Long> offs = new LinkedList<>();
 					this.offsetsInThisBatch.put(part, offs);
-					this.deferredOffsets.put(part, new LinkedList<>());
+					Objects.requireNonNull(this.deferredOffsets).put(part, new LinkedList<>());
 					records.records(part).forEach(rec -> offs.add(rec.offset()));
 				});
 			}
@@ -4264,6 +4281,17 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					}
 					ListenerConsumer.this.logger.debug(() -> "Removed " + partitions + " from remaining records");
 				}
+				Iterator<TopicPartition> subBatches = ListenerConsumer.this.batchIterator;
+				// With auto commit, the consumer has already committed the undelivered records
+				if (subBatches != null && !partitions.isEmpty() && !ListenerConsumer.this.autoCommit) {
+					List<TopicPartition> stillOwned = new ArrayList<>();
+					subBatches.forEachRemaining(part -> {
+						if (!partitions.contains(part)) {
+							stillOwned.add(part);
+						}
+					});
+					ListenerConsumer.this.batchIterator = stillOwned.isEmpty() ? null : stillOwned.iterator();
+				}
 			}
 
 			@Override
@@ -4303,8 +4331,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 						pending = true;
 					}
 				}
-				if ((pending || isPauseRequested() || ListenerConsumer.this.remainingRecords != null)
-						&& !partitions.isEmpty()) {
+				if ((pending || isPauseRequested() || ListenerConsumer.this.remainingRecords != null
+						|| ListenerConsumer.this.batchIterator != null) && !partitions.isEmpty()) {
 
 					ListenerConsumer.this.consumer.pause(partitions);
 					ListenerConsumer.this.consumerPaused = true;
