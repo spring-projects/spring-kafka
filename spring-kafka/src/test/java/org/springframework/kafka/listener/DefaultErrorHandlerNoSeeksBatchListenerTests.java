@@ -107,7 +107,8 @@ public class DefaultErrorHandlerNoSeeksBatchListenerTests {
 	}
 
 	/*
-	 * Deliver 6 records from three partitions, fail on the last record
+	 * Deliver 6 records from three partitions, the second record of the second partition
+	 * always fails. After it is recovered, the records that follow it are delivered.
 	 */
 	@Test
 	void retriesWithNoSeeksAndBatchListener2() throws Exception {
@@ -213,19 +214,12 @@ public class DefaultErrorHandlerNoSeeksBatchListenerTests {
 		public Consumer consumer2() {
 			final Consumer consumer = mock(Consumer.class);
 			Map<TopicPartition, List<ConsumerRecord>> records1 = createRecords(consumer, "foo2");
-			final TopicPartition topicPartition0 = new TopicPartition("foo2", 0);
-			Map<TopicPartition, List<ConsumerRecord>> records2 = new LinkedHashMap<>();
-			records2.put(topicPartition0, List.of(
-					new ConsumerRecord("foo2", 1, 2L, 0L, TimestampType.NO_TIMESTAMP_TYPE, 0, 0, null, "foo",
-							new RecordHeaders(), Optional.empty())));
 			final AtomicInteger which = new AtomicInteger();
 			willAnswer(i -> {
 				this.pollLatch2.countDown();
 				switch (which.getAndIncrement()) {
 					case 0:
 						return new ConsumerRecords(records1, Map.of());
-					case 3:  // after backoff
-						return new ConsumerRecords(records2, Map.of());
 					default:
 						try {
 							Thread.sleep(0);
