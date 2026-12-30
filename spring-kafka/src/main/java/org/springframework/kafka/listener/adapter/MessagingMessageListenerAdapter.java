@@ -556,6 +556,7 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 				this.messageReturnType;
 
 		CompletableFuture<?> completableFutureResult;
+		boolean asyncResult = true;
 
 		if (monoPresent && result instanceof Mono<?> mono) {
 			if (acknowledgment == null || !acknowledgment.isOutOfOrderCommit()) {
@@ -566,6 +567,7 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 		}
 		else if (!(result instanceof CompletableFuture<?>)) {
 			completableFutureResult = CompletableFuture.completedFuture(result);
+			asyncResult = false;
 		}
 		else {
 			completableFutureResult = (CompletableFuture<?>) result;
