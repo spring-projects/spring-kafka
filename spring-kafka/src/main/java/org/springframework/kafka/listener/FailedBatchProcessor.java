@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -50,6 +51,7 @@ import org.springframework.util.backoff.BackOff;
  * @author Leos Bitto
  * @author Aditya Pal
  * @author João Guilherme Andrade Santos Jacinto
+ * @author Mansur Akhmadi
  *
  * @since 2.8
  *
@@ -330,7 +332,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 			if (remaining.isEmpty()) {
 				return ConsumerRecords.empty();
 			}
-			Map<TopicPartition, List<ConsumerRecord<K, V>>> remains = new HashMap<>();
+			Map<TopicPartition, List<ConsumerRecord<K, V>>> remains = new LinkedHashMap<>();
 			remaining.forEach(rec -> remains.computeIfAbsent(new TopicPartition(rec.topic(), rec.partition()),
 					tp -> new ArrayList<>()).add((ConsumerRecord<K, V>) rec));
 			return new ConsumerRecords<>(remains, Map.of());
