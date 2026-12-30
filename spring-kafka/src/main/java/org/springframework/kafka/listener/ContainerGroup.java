@@ -33,6 +33,8 @@ public class ContainerGroup implements Lifecycle {
 
 	private boolean running;
 
+	private boolean suspended;
+
 	/**
 	 * Construct an instance with the provided name.
 	 * @param name the group name.
@@ -124,6 +126,10 @@ public class ContainerGroup implements Lifecycle {
 
 	@Override
 	public synchronized void start() {
+		if (this.suspended) {
+			LOGGER.debug(() -> "Not starting; waiting for the sequencer: " + this.name);
+			return;
+		}
 		if (!this.running) {
 			this.containers.forEach(container -> {
 				LOGGER.debug(() -> "Starting: " + container);
@@ -139,6 +145,23 @@ public class ContainerGroup implements Lifecycle {
 			this.containers.forEach(container -> container.stop());
 			this.running = false;
 		}
+	}
+
+	/**
+	 * Stop the group and ignore calls to {@link #start()} until {@link #release()} is
+	 * called. This prevents the application context, which also manages this group, from
+	 * starting it out of sequence.
+	 */
+	synchronized void suspend() {
+		stop();
+		this.suspended = true;
+	}
+
+	/**
+	 * Allow the group to be started again after {@link #suspend()}.
+	 */
+	synchronized void release() {
+		this.suspended = false;
 	}
 
 	@Override
