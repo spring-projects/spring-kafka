@@ -43,6 +43,7 @@ import org.springframework.util.Assert;
  * @author Sanghyeok An
  * @author Mohit Gupta
  * @author WooSeung Kim
+ * @author Yingzi Zhang
  * @since 2.3
  *
  */
@@ -68,7 +69,7 @@ public class AggregatingReplyingKafkaTemplate<K, V, R>
 
 	private final Map<Object, Set<RecordHolder<K, R>>> pending = new HashMap<>();
 
-	private final Map<TopicPartition, Long> offsets = new HashMap<>();
+	private final Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
 
 	/**
 	 * Correlation ids of released groups that are still being delivered; guarded by the
@@ -213,14 +214,12 @@ public class AggregatingReplyingKafkaTemplate<K, V, R>
 	}
 
 	private void checkOffsetsAndCommitIfNecessary(List<ConsumerRecord<K, R>> list, @Nullable Consumer<?, ?> consumer) {
-		list.forEach(record -> this.offsets.compute(
+		list.forEach(record -> this.offsets.merge(
 				new TopicPartition(record.topic(), record.partition()),
-				(k, v) -> v == null ? record.offset() + 1 : Math.max(v, record.offset() + 1)));
+				new OffsetAndMetadata(record.offset() + 1, record.leaderEpoch(), ""),
+				(current, next) -> next.offset() > current.offset() ? next : current));
 		if (this.pending.isEmpty() && !this.offsets.isEmpty() && consumer != null) {
-			consumer.commitSync(this.offsets.entrySet().stream()
-							.collect(Collectors.toMap(Map.Entry::getKey,
-									entry -> new OffsetAndMetadata(entry.getValue()))),
-					this.commitTimeout);
+			consumer.commitSync(new HashMap<>(this.offsets), this.commitTimeout);
 			this.offsets.clear();
 		}
 	}
