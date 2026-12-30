@@ -188,14 +188,31 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 		return this.fallbackBatchHandler;
 	}
 
+	/**
+	 * Handle the exception when the remaining records cannot be returned to the caller.
+	 * They are always sought, regardless of {@link #isSeekAfterError()}, because they
+	 * would otherwise be lost.
+	 * @param thrownException the exception.
+	 * @param data the consumer records.
+	 * @param consumer the consumer.
+	 * @param container the container.
+	 * @param invokeListener a callback to re-invoke the listener.
+	 */
 	protected void doHandle(Exception thrownException, ConsumerRecords<?, ?> data, Consumer<?, ?> consumer,
 			MessageListenerContainer container, Runnable invokeListener) {
 
-		handle(thrownException, data, consumer, container, invokeListener);
+		handle(thrownException, data, consumer, container, invokeListener, true);
 	}
 
 	protected <K, V> ConsumerRecords<K, V> handle(Exception thrownException, ConsumerRecords<?, ?> data,
 			Consumer<?, ?> consumer, MessageListenerContainer container, Runnable invokeListener) {
+
+		return handle(thrownException, data, consumer, container, invokeListener, isSeekAfterError());
+	}
+
+	private <K, V> ConsumerRecords<K, V> handle(Exception thrownException, ConsumerRecords<?, ?> data,
+			Consumer<?, ?> consumer, MessageListenerContainer container, Runnable invokeListener,
+			boolean seekRemaining) {
 
 		BatchListenerFailedException batchListenerFailedException = getBatchListenerFailedException(thrownException);
 		if (batchListenerFailedException == null) {
@@ -220,7 +237,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 				fallback(thrownException, data, consumer, container, invokeListener);
 			}
 			else {
-				return seekOrRecover(thrownException, data, consumer, container, index);
+				return seekOrRecover(thrownException, data, consumer, container, index, seekRemaining);
 			}
 		}
 		return ConsumerRecords.empty();
@@ -265,7 +282,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 
 	@SuppressWarnings("unchecked")
 	private <K, V> ConsumerRecords<K, V> seekOrRecover(Exception thrownException, @Nullable ConsumerRecords<?, ?> data,
-			Consumer<?, ?> consumer, MessageListenerContainer container, int indexArg) {
+			Consumer<?, ?> consumer, MessageListenerContainer container, int indexArg, boolean seekRemaining) {
 
 		if (data == null) {
 			return ConsumerRecords.empty();
@@ -293,7 +310,7 @@ public abstract class FailedBatchProcessor extends FailedRecordProcessor {
 			// Ignore and follow with seek below
 		}
 
-		if (isSeekAfterError()) {
+		if (seekRemaining) {
 			if (!remaining.isEmpty()) {
 				SeekUtils.seekOrRecover(thrownException, remaining, consumer, container, false,
 						getFailureTracker(), this.logger, getLogLevel());

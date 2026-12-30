@@ -7,6 +7,9 @@ package org.springframework.kafka.listener;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
@@ -14,6 +17,7 @@ import org.apache.commons.logging.LogFactory;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.RebalanceInProgressException;
 import org.junit.jupiter.api.Test;
@@ -21,6 +25,10 @@ import org.mockito.ArgumentCaptor;
 
 import org.springframework.core.log.LogAccessor;
 import org.springframework.data.util.DirectFieldAccessFallbackBeanWrapper;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.ProducerFactory;
+import org.springframework.kafka.support.TopicPartitionOffset;
+import org.springframework.kafka.transaction.KafkaTransactionManager;
 import org.springframework.util.backoff.BackOff;
 import org.springframework.util.backoff.FixedBackOff;
 
@@ -28,7 +36,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willAnswer;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
@@ -113,6 +124,76 @@ public class FailedBatchProcessorTests {
 				testFBP.handle(new BatchListenerFailedException("topic", rec2),
 						records, consumer, mockMLC, mock(Runnable.class))
 		).withMessage("Record in retry and not yet recovered");
+	}
+
+	@Test
+	void handleBatchSeeksRemainingRecordsWhenSeekAfterErrorIsFalse() {
+		TopicPartition tp = new TopicPartition("topic", 0);
+		ConsumerRecords<String, String> records = new ConsumerRecords<>(Map.of(tp,
+				List.of(new ConsumerRecord<>("topic", 0, 0L, null, "ok"),
+						new ConsumerRecord<>("topic", 0, 1L, null, "fail"),
+						new ConsumerRecord<>("topic", 0, 2L, null, "pending"))), Map.of());
+		DefaultErrorHandler errorHandler = new DefaultErrorHandler(new FixedBackOff(0L, 1L));
+		errorHandler.setSeekAfterError(false);
+		Consumer<?, ?> consumer = mock();
+		MessageListenerContainer container = mock();
+		willReturn(new ContainerProperties("topic")).given(container).getContainerProperties();
+
+		// the caller of handleBatch() cannot receive the remaining records, so they must be sought
+		assertThatExceptionOfType(RecordInRetryException.class).isThrownBy(() ->
+				errorHandler.handleBatch(new BatchListenerFailedException("failed", 1), records, consumer, container,
+						() -> { }));
+		verify(consumer).seek(tp, 1L);
+	}
+
+	@Test
+	void remainingRecordsAreRedeliveredInTransactionWhenSeekAfterErrorIsFalse() throws InterruptedException {
+		List<ConsumerRecord<String, String>> batch = List.of(new ConsumerRecord<>("topic", 0, 0L, null, "ok"),
+				new ConsumerRecord<>("topic", 0, 1L, null, "fail"));
+		AtomicBoolean fetch = new AtomicBoolean(true);
+		Consumer<String, String> consumer = mock();
+		given(consumer.groupMetadata()).willReturn(mock());
+		given(consumer.poll(any())).willAnswer(invocation -> {
+			if (fetch.compareAndSet(true, false)) {
+				return new ConsumerRecords<>(Map.of(new TopicPartition("topic", 0), batch), Map.of());
+			}
+			Thread.sleep(10);
+			return ConsumerRecords.empty();
+		});
+		willAnswer(invocation -> {
+			fetch.set(true);
+			return null;
+		}).given(consumer).seek(any(), anyLong());
+		ConsumerFactory<String, String> consumerFactory = mock();
+		given(consumerFactory.createConsumer(any(), any(), any(), any())).willReturn(consumer);
+		Producer<String, String> producer = mock();
+		ProducerFactory<String, String> producerFactory = mock();
+		given(producerFactory.transactionCapable()).willReturn(true);
+		given(producerFactory.createProducer(any())).willReturn(producer);
+		ContainerProperties properties = new ContainerProperties(new TopicPartitionOffset("topic", 0));
+		properties.setGroupId("group");
+		properties.setKafkaAwareTransactionManager(new KafkaTransactionManager<>(producerFactory));
+		CountDownLatch delivered = new CountDownLatch(2);
+		properties.setMessageListener((BatchMessageListener<String, String>) records -> {
+			delivered.countDown();
+			if (delivered.getCount() > 0) {
+				throw new BatchListenerFailedException("failed", 1);
+			}
+		});
+		KafkaMessageListenerContainer<String, String> container =
+				new KafkaMessageListenerContainer<>(consumerFactory, properties);
+		DefaultErrorHandler errorHandler = new DefaultErrorHandler(new FixedBackOff(0L, 1L));
+		errorHandler.setSeekAfterError(false);
+		container.setCommonErrorHandler(errorHandler);
+
+		container.start();
+		try {
+			assertThat(delivered.await(10, TimeUnit.SECONDS)).isTrue();
+			verify(producer).abortTransaction();
+		}
+		finally {
+			container.stop();
+		}
 	}
 
 	static class TestFBP extends FailedBatchProcessor {
