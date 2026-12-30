@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-pull-request:
-    uses: spring-io/spring-github-workflows/.github/workflows/spring-gradle-pull-request-build.yml@main
+    uses: spring-io/spring-github-workflows/.github/workflows/spring-gradle-pull-request-build.yml@d917e6ba6ef940d760ccf265566e79b3fe4d6ae6 # v8
     # Uncomment when we switch to hosted runners
     # with:
     #   runner: ${{ vars.COMMERCIAL && 'ubuntu-latest-2-8-usw1' || 'ubuntu-latest' }}

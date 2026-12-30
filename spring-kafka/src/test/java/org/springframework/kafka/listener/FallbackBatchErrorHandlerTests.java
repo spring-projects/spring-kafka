@@ -25,6 +25,7 @@ import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 
 import org.springframework.kafka.KafkaException;
@@ -352,7 +353,7 @@ public class FallbackBatchErrorHandlerTests {
 	@Test
 	void recoverWithConsumerToVerifyDeadLetterPartition() {
 		KafkaOperations<Object, Object> template = mock();
-		given(template.send(any(ProducerRecord.class))).willReturn(CompletableFuture.completedFuture(null));
+		given(template.send(ArgumentMatchers.<ProducerRecord<Object, Object>>any())).willReturn(CompletableFuture.completedFuture(null));
 		Consumer<?, ?> consumer = mock();
 		given(consumer.partitionsFor("orders-dlt", Duration.ofSeconds(5)))
 				.willReturn(List.of(new PartitionInfo("orders-dlt", 0, null, null, null)));

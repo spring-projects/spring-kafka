@@ -1,10 +1,10 @@
 [versions]
 # Spring Portfolio dependencies. Usually managed by release train
-micrometerTracingVersion = "1.8.0"
-micrometerVersion = "1.18.0"
-reactorVersion = "2026.0.0"
-springDataVersion = "2026.1.0"
-springVersion = "7.1.0"
+micrometerTracingVersion = "1.8.1"
+micrometerVersion = "1.18.1"
+reactorVersion = "2026.0.1"
+springDataVersion = "2026.1.1"
+springVersion = "7.1.1"
 
 # Third-party dependencies
 assertjVersion = "3.27.7"
@@ -12,7 +12,7 @@ awaitilityVersion = "4.3.0"
 bouncycastleVersion = "1.86" # align with the bcpkix version used by kafkaVersion
 hamcrestVersion = "3.0"
 hibernateValidationVersion = "9.1.6.Final"
-jacksonVersion = "2.23.0"
+jacksonVersion = "2.23.1"
 jackson3Version = "3.2.4"
 jaywayJsonPathVersion = "3.0.0"
 junitJupiterVersion = "6.1.3"
@@ -22,7 +22,7 @@ log4jVersion = "2.26.1"
 micrometerDocsVersion = "1.0.4"
 mockitoVersion = "5.24.0"
 slf4jVersion = "2.0.20"
-springBootVersion = "4.1.3"
+springBootVersion = "4.1.4"
 spotbugsVersion = "4.10.5"
 
 [libraries]

@@ -486,7 +486,7 @@ public StreamsBuilderFactoryBeanConfigurer streamsBuilderFactoryBeanConfigurer()
 Starting with version 3.2, Spring for Apache Kafka provides basic facilities required for interactive queries in Kafka Streams.
 Interactive queries are useful in stateful Kafka Streams applications since they provide a way to constantly query the stateful stores in the application.
 Thus, if an application wants to materialize the current view of the system under consideration, interactive queries provide a way to do that.
-To learn more about interactive queries, see this {kafka-url}/documentation/streams/developer-guide/interactive-queries.html[article].
+To learn more about interactive queries, see this {kafka-url}/streams/developer-guide/interactive-queries/[article].
 The support in Spring for Apache Kafka is centered around an API called `KafkaStreamsInteractiveQueryService` which is a facade around interactive queries APIs in Kafka Streams library.
 An application can create an instance of this service as a bean and then later on use it to retrieve the state store by its name.
 
@@ -584,7 +584,7 @@ public <K> HostInfo getKafkaStreamsApplicationHostInfo(String store, K key, Seri
 ----
 
 When using multiple instances of the Kafka Streams processors of the same `application.id` in a distributed way like this, the application is supposed to provide an RPC layer where the state stores can be queried over an RPC endpoint such as a REST one.
-See this {kafka-url}/documentation/streams/developer-guide/interactive-queries.html#querying-remote-state-stores-for-the-entire-app[article] for more details on this.
+See this {kafka-url}/streams/developer-guide/interactive-queries/#querying-remote-state-stores-for-the-entire-app[article] for more details on this.
 When using Spring for Apache Kafka, it is very easy to add a Spring based REST endpoint by using the spring-web technologies.
 Once there is a REST endpoint, then that can be used to query the state stores from any Kafka Streams instance, given the `HostInfo` where the key is hosted is known to the instance.
 

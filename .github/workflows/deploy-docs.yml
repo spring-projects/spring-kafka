@@ -17,4 +17,4 @@ permissions:
 jobs:
   dispatch-docs-build:
     if: github.repository_owner == 'spring-projects'
-    uses: spring-io/spring-github-workflows/.github/workflows/spring-dispatch-docs-build.yml@v7
+    uses: spring-io/spring-github-workflows/.github/workflows/spring-dispatch-docs-build.yml@d917e6ba6ef940d760ccf265566e79b3fe4d6ae6 # v8

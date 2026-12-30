@@ -4,6 +4,8 @@ workflow:
       java:
         versions:
           primary: 25
+      maven-central:
+        mirror: true
     workflows:
       release-train:
         join:

@@ -9,8 +9,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
-import java.util.AbstractMap.SimpleEntry;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -108,6 +108,8 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	private final AtomicBoolean initialized = new AtomicBoolean();
 
 	private @Nullable KafkaClusterTestKit cluster;
+
+	private @Nullable Path baseDirectory;
 
 	private int[] kafkaPorts;
 
@@ -222,8 +224,12 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		Exception lastException = null;
 		for (int attempt = 1; attempt <= maxAttempts; attempt++) {
 			try {
+				// Kafka's default base directory registers its own JVM shutdown hook to delete it,
+				// which can race with the cluster shutdown triggered by the application context.
+				this.baseDirectory = Files.createTempDirectory("spring.kafka.kraft.");
 				KafkaClusterTestKit.Builder clusterBuilder = new KafkaClusterTestKit.Builder(
 						new TestKitNodes.Builder()
+								.setBaseDirectory(this.baseDirectory)
 								.setCombined(true)
 								.setNumBrokerNodes(this.count)
 								.setNumControllerNodes(this.count)
@@ -232,6 +238,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 				this.cluster = clusterBuilder.build();
 			}
 			catch (Exception ex) {
+				deleteBaseDirectory();
 				throw new IllegalStateException("Failed to create embedded cluster", ex);
 			}
 
@@ -247,6 +254,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 				LOGGER.warn("KRaft cluster startup attempt " + attempt + " of " + maxAttempts + " failed: " + ex.getMessage());
 				Utils.closeQuietly(this.cluster, "embedded Kafka cluster");
 				this.cluster = null;
+				deleteBaseDirectory();
 			}
 		}
 
@@ -278,6 +286,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		AtomicReference<@Nullable Throwable> shutdownFailure = new AtomicReference<>();
 		Utils.closeQuietly(cluster, "embedded Kafka cluster", shutdownFailure);
 		this.cluster = null;
+		deleteBaseDirectory();
 		if (shutdownFailure.get() != null) {
 			// Log rather than throw: KRaft clusters can emit internal errors (e.g.
 			// FaultHandlerException on UpdateVoter) during teardown of multi-node
@@ -287,11 +296,32 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		}
 	}
 
+	/**
+	 * Delete the base directory after the cluster is closed. The cluster deletes it itself
+	 * on a successful close, so this only cleans up after a failed startup or shutdown.
+	 */
+	private void deleteBaseDirectory() {
+		Path directory = this.baseDirectory;
+		this.baseDirectory = null;
+		if (directory != null) {
+			try {
+				Utils.delete(directory.toFile());
+			}
+			catch (IOException ex) {
+				LOGGER.warn(ex, () -> "Failed to delete embedded Kafka directory " + directory);
+			}
+		}
+	}
+
 	private void addDefaultBrokerPropsIfAbsent() {
 		this.brokerProperties.putIfAbsent("delete.topic.enable", "true");
 		this.brokerProperties.putIfAbsent("group.initial.rebalance.delay.ms", "0");
 		this.brokerProperties.putIfAbsent("offsets.topic.replication.factor", "" + this.count);
 		this.brokerProperties.putIfAbsent("num.partitions", "" + this.partitionsPerTopic);
+		// The default 50 partitions make the lazy creation of internal topics (and loading their coordinators) slow
+		this.brokerProperties.putIfAbsent("offsets.topic.num.partitions", "1");
+		this.brokerProperties.putIfAbsent("transaction.state.log.num.partitions", "1");
+		this.brokerProperties.putIfAbsent("share.coordinator.state.topic.num.partitions", "1");
 	}
 
 	private void logDir(Properties brokerConfigProperties) {
@@ -334,7 +364,6 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
 		HashSet<String> set = new HashSet<>(Arrays.asList(topicsToAdd));
 		createKafkaTopics(set);
-		this.topics.addAll(set);
 	}
 
 	/**
@@ -346,15 +375,19 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	@Override
 	public void addTopics(NewTopic... topicsToAdd) {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
-		for (NewTopic topic : topicsToAdd) {
-			Assert.isTrue(this.topics.add(topic.name()), () -> "topic already exists: " + topic);
-			Assert.isTrue(topic.replicationFactor() <= this.count
-							&& (topic.replicasAssignments() == null
-							|| topic.replicasAssignments().size() <= this.count),
-					() -> "Embedded kafka does not support the requested replication factor: " + topic);
-		}
+		checkTopics(topicsToAdd);
 
 		doWithAdmin(admin -> createTopics(admin, Arrays.asList(topicsToAdd)));
+	}
+
+	private void checkTopics(NewTopic[] topicsToAdd) {
+		Set<String> names = new HashSet<>();
+		for (NewTopic topic : topicsToAdd) {
+			Assert.isTrue(!this.topics.contains(topic.name()) && names.add(topic.name()),
+					() -> "topic already exists: " + topic);
+			Assert.isTrue(topic.replicationFactor() <= this.count,
+					() -> "Embedded kafka does not support the requested replication factor: " + topic);
+		}
 	}
 
 	/**
@@ -378,6 +411,13 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 		catch (Exception e) {
 			throw new KafkaException(e);
 		}
+		finally {
+			createTopics.values().forEach((topic, future) -> {
+				if (future.isDone() && !future.isCompletedExceptionally() && !future.isCancelled()) {
+					this.topics.add(topic);
+				}
+			});
+		}
 	}
 
 	/**
@@ -391,7 +431,6 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	public Map<String, Exception> addTopicsWithResults(String... topicsToAdd) {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
 		HashSet<String> set = new HashSet<>(Arrays.asList(topicsToAdd));
-		this.topics.addAll(set);
 		return createKafkaTopicsWithResults(set);
 	}
 
@@ -405,13 +444,7 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	@Override
 	public Map<String, Exception> addTopicsWithResults(NewTopic... topicsToAdd) {
 		Assert.notNull(this.cluster, BROKER_NEEDED);
-		for (NewTopic topic : topicsToAdd) {
-			Assert.isTrue(this.topics.add(topic.name()), () -> "topic already exists: " + topic);
-			Assert.isTrue(topic.replicationFactor() <= this.count
-							&& (topic.replicasAssignments() == null
-							|| topic.replicasAssignments().size() <= this.count),
-					() -> "Embedded kafka does not support the requested replication factor: " + topic);
-		}
+		checkTopics(topicsToAdd);
 
 		return doWithAdminFunction(admin -> createTopicsWithResults(admin, Arrays.asList(topicsToAdd)));
 	}
@@ -435,21 +468,16 @@ public class EmbeddedKafkaKraftBroker implements EmbeddedKafkaBroker {
 	private Map<String, Exception> createTopicsWithResults(AdminClient admin, List<NewTopic> newTopics) {
 		CreateTopicsResult createTopics = admin.createTopics(newTopics);
 		Map<String, Exception> results = new HashMap<>();
-		createTopics.values()
-				.entrySet()
-				.stream()
-				.map(entry -> {
-					Exception result;
-					try {
-						entry.getValue().get(this.adminTimeout.getSeconds(), TimeUnit.SECONDS);
-						result = null;
-					}
-					catch (InterruptedException | ExecutionException | TimeoutException e) {
-						result = e;
-					}
-					return new SimpleEntry<>(entry.getKey(), result);
-				})
-				.forEach(entry -> results.put(entry.getKey(), entry.getValue()));
+		createTopics.values().forEach((topic, future) -> {
+			try {
+				future.get(this.adminTimeout.getSeconds(), TimeUnit.SECONDS);
+				this.topics.add(topic);
+				results.put(topic, null);
+			}
+			catch (InterruptedException | ExecutionException | TimeoutException ex) {
+				results.put(topic, ex);
+			}
+		});
 		return results;
 	}
 

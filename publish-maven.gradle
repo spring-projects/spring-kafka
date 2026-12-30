@@ -1,3 +1,5 @@
+def broadcomLicense = rootProject.file('LICENSE').text.contains('Broadcom Entity')
+
 allprojects {
 	apply plugin: 'maven-publish'
 
@@ -16,8 +18,13 @@ allprojects {
 					}
 					licenses {
 						license {
-							name = 'Apache License, Version 2.0'
-							url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+							if (broadcomLicense) {
+								name = 'Broadcom Foundation License'
+							}
+							else {
+								name = 'Apache License, Version 2.0'
+								url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+							}
 							distribution = 'repo'
 						}
 					}

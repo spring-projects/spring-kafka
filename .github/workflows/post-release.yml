@@ -13,6 +13,6 @@ jobs:
       contents: write
       issues: write
 
-    uses: spring-io/spring-github-workflows/.github/workflows/spring-post-release.yml@main
+    uses: spring-io/spring-github-workflows/.github/workflows/spring-post-release.yml@d917e6ba6ef940d760ccf265566e79b3fe4d6ae6 # v8
     secrets:
       GH_ACTIONS_REPO_TOKEN: ${{ secrets.GH_ACTIONS_REPO_TOKEN }}

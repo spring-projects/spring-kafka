@@ -48,6 +48,7 @@ public MyProducerInterceptor myProducerInterceptor(SomeBean someBean) {
 public KafkaTemplate<String, String> kafkaTemplate(ProducerFactory<String, String> pf, MyProducerInterceptor myProducerInterceptor) {
    KafkaTemplate<String, String> kafkaTemplate = new KafkaTemplate<>(pf);
    kafkaTemplate.setProducerInterceptor(myProducerInterceptor);
+   return kafkaTemplate;
 }
 ----
 

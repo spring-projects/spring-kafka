@@ -1,5 +1,13 @@
 name: Build Release
+
+description: 'Builds the project with Gradle (without tests) and publishes artifacts into the local `deployment-repository` directory for the release train.
+The artifacts of projects earlier in the train are resolved from the `RELEASE_TRAIN_MAVEN_REPOSITORY_URL` (with `RELEASE_TRAIN_MAVEN_REPOSITORY_USERNAME`/`RELEASE_TRAIN_MAVEN_REPOSITORY_PASSWORD`) env.
+The dependencies are resolved via the Maven proxy with `ARTIFACTORY_USERNAME`/`ARTIFACTORY_PASSWORD` env.
+All the mentioned env are expected from the generated `release-train-build.yml` workflow step calling the project local `release-train-build` action.'
+
 runs:
   using: composite
   steps:
-    - uses: spring-io/spring-github-workflows/.github/actions/spring-release-train-gradle-build@main
+    - name: Build Release
+      shell: bash
+      run: ./gradlew build publishAllPublicationsToDeploymentRepository ${{ inputs.gradleOptions }} -x test --no-build-cache --init-script "$GITHUB_ACTION_PATH/release-train.init.gradle"

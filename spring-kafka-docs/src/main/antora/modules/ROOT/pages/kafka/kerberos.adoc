@@ -11,7 +11,7 @@ The following example configures such a bean:
 @Bean
 public KafkaJaasLoginModuleInitializer jaasConfig() throws IOException {
     KafkaJaasLoginModuleInitializer jaasConfig = new KafkaJaasLoginModuleInitializer();
-    jaasConfig.setControlFlag("REQUIRED");
+    jaasConfig.setControlFlag(KafkaJaasLoginModuleInitializer.ControlFlag.REQUIRED);
     Map<String, String> options = new HashMap<>();
     options.put("useKeyTab", "true");
     options.put("storeKey", "true");

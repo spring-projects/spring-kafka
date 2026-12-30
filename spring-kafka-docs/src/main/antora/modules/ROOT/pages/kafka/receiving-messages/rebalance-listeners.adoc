@@ -37,16 +37,20 @@ containerProperties.setConsumerRebalanceListener(new ConsumerAwareRebalanceListe
 
     @Override
     public void onPartitionsRevokedAfterCommit(Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
-        // ...
-        store(consumer.position(partition));
-        // ...
+        for (TopicPartition partition : partitions) {
+            // position() is the offset of the next record to fetch
+            offsetTracker.store(partition, consumer.position(partition));
+        }
     }
 
     @Override
-    public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
-        // ...
-        consumer.seek(partition, offsetTracker.getOffset() + 1);
-        // ...
+    public void onPartitionsAssigned(Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
+        for (TopicPartition partition : partitions) {
+            Long offset = offsetTracker.getOffset(partition);
+            if (offset != null) {
+                consumer.seek(partition, offset);
+            }
+        }
     }
 });
 ----
