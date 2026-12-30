@@ -38,6 +38,24 @@ public class KafkaMatchersTests {
 	}
 
 	@Test
+	public void noMatchOnNullKey() {
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("topic", 0, 10, null, "value1");
+
+		assertThat(record, hasValue("value1"));
+		assertThatExceptionOfType(AssertionError.class).isThrownBy(() -> assertThat(record, hasKey("key1")))
+				.withMessageContaining("Expected: a ConsumerRecord with key key1");
+	}
+
+	@Test
+	public void noMatchOnNullValue() {
+		ConsumerRecord<String, String> record = new ConsumerRecord<>("topic", 0, 10, "key1", null);
+
+		assertThat(record, hasKey("key1"));
+		assertThatExceptionOfType(AssertionError.class).isThrownBy(() -> assertThat(record, hasValue("value1")))
+				.withMessageContaining("Expected: a ConsumerRecord with value value1");
+	}
+
+	@Test
 	public void noMatchOnTimestamp() {
 		ConsumerRecord<String, String> record = new ConsumerRecord<>("topic", 0, 10, 1487694048607L,
 				TimestampType.CREATE_TIME, 2, 3, "key1", "value1", new RecordHeaders(), Optional.empty());
