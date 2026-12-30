@@ -5,6 +5,8 @@
 
 package org.springframework.kafka.test.hamcrest;
 
+import java.util.Objects;
+
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.record.TimestampType;
 import org.hamcrest.Description;
@@ -93,13 +95,9 @@ public final class KafkaMatchers {
 		}
 
 		@Override
-		@SuppressWarnings("NullAway") // Dataflow analysis limitation
 		protected boolean matches(@Nullable Object item, Description mismatchDescription) {
-			@SuppressWarnings(UNCHECKED)
-			ConsumerRecord<@Nullable K, Object> record = (ConsumerRecord<K, Object>) item;
-			boolean matches = record != null
-					&& ((record.key() == null && this.key == null)
-					|| record.key().equals(this.key));
+			ConsumerRecord<?, ?> record = (ConsumerRecord<?, ?>) item;
+			boolean matches = record != null && Objects.equals(record.key(), this.key);
 			if (!matches) {
 				mismatchDescription.appendText(IS_SPACE).appendValue(record);
 			}
@@ -124,9 +122,8 @@ public final class KafkaMatchers {
 
 		@Override
 		protected boolean matches(@Nullable Object item, Description mismatchDescription) {
-			@SuppressWarnings(UNCHECKED)
-			ConsumerRecord<Object, V> record = (ConsumerRecord<Object, V>) item;
-			boolean matches = record != null && record.value().equals(this.payload);
+			ConsumerRecord<?, ?> record = (ConsumerRecord<?, ?>) item;
+			boolean matches = record != null && Objects.equals(record.value(), this.payload);
 			if (!matches) {
 				mismatchDescription.appendText(IS_SPACE).appendValue(record);
 			}
