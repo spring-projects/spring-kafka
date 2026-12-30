@@ -41,6 +41,7 @@ import static org.mockito.Mockito.verify;
  * @author Gary Russell
  * @author Abhishek Moondra
  * @author Kumar Gaurav
+ * @author Tanishq Choudhary
  * @since 1.1.2
  *
  */
@@ -169,6 +170,29 @@ public class MessagingMessageListenerAdapterTests {
 		// A non-null Acknowledgment parameter must substitute a no-op ack, not fail with "No Acknowledgment available"
 		assertThatNoException().isThrownBy(() -> adapter.onMessage(
 				new ConsumerRecord<>("foo", 0, 0L, null, "foo"), null, null));
+	}
+
+	@Test
+	void testSyncReplySendFailureIsThrownToTheContainer() throws NoSuchMethodException {
+		KafkaListenerAnnotationBeanPostProcessor<String, String> bpp = new KafkaListenerAnnotationBeanPostProcessor<>();
+		Method method = getClass().getDeclaredMethod("upperCase", String.class);
+		RecordMessagingMessageListenerAdapter<String, String> adapter =
+				new RecordMessagingMessageListenerAdapter<>(this, method);
+		adapter.setHandlerMethod(
+				new HandlerAdapter(bpp.getMessageHandlerMethodFactory().createInvocableHandlerMethod(this, method)));
+		KafkaTemplate<String, String> replyTemplate = mock();
+		willThrow(new IllegalStateException("send failed")).given(replyTemplate).send(any(Message.class));
+		adapter.setReplyTemplate(replyTemplate);
+		adapter.setReplyTopic("replies");
+		assertThatExceptionOfType(IllegalStateException.class)
+				.isThrownBy(() -> adapter.onMessage(new ConsumerRecord<>("requests", 0, 0L, null, "payload"),
+						null, null))
+				.withMessage("send failed");
+	}
+
+	public String upperCase(String data) {
+
+		return data.toUpperCase();
 	}
 
 	public void test(@Nullable Acknowledgment ack) {
