@@ -33,6 +33,7 @@ import org.springframework.util.StringUtils;
  * @author Sanghyeok An
  * @author Borahm Lee
  * @author Rene Choi
+ * @author sjack z
  *
  * @since 2.8
  *
@@ -280,7 +281,12 @@ public abstract class DelegatingByTopicSerialization<T extends Closeable> implem
 
 	@Nullable
 	public T removeDelegate(Pattern pattern) {
-		return this.delegates.remove(pattern);
+		T removed = this.delegates.remove(pattern);
+		if (removed != null && this.delegates.keySet().stream()
+				.noneMatch(candidate -> candidate.pattern().equals(pattern.pattern()))) {
+			this.patterns.remove(pattern.pattern());
+		}
+		return removed;
 	}
 
 	/**
