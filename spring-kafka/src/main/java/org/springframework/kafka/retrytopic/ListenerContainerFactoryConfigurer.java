@@ -7,6 +7,7 @@ package org.springframework.kafka.retrytopic;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -199,13 +200,15 @@ public class ListenerContainerFactoryConfigurer {
 
 		KafkaBackoffAwareMessageListenerAdapter<?, ?> adapter = new KafkaBackoffAwareMessageListenerAdapter<>(listener,
 				this.kafkaConsumerBackoffManager, container.getListenerId(), this.clock); // NOSONAR
-		adapter.setMaxConfiguredBackOff(maxConfiguredBackOff(container));
+		List<DestinationTopic> destinationTopics = destinationTopics(container);
+		adapter.setMaxConfiguredBackOff(maxConfiguredBackOff(destinationTopics));
+		adapter.setInitialDelay(mainTopicDelay(destinationTopics));
 		container.setupMessageListener(adapter);
 
 		this.containerCustomizer.accept(container);
 	}
 
-	private Duration maxConfiguredBackOff(ConcurrentMessageListenerContainer<?, ?> container) {
+	private List<DestinationTopic> destinationTopics(ConcurrentMessageListenerContainer<?, ?> container) {
 		Set<String> topics = new LinkedHashSet<>();
 		String[] topicNames = container.getContainerProperties().getTopics();
 		if (topicNames != null) {
@@ -219,18 +222,35 @@ public class ListenerContainerFactoryConfigurer {
 		}
 		String mainListenerId = resolveMainListenerId(container);
 		DestinationTopicResolver resolver = this.deadLetterPublishingRecovererFactory.getDestinationTopicResolver();
-		long maxDelay = 0;
+		List<DestinationTopic> destinationTopics = new ArrayList<>(topics.size());
 		for (String topic : topics) {
 			try {
-				maxDelay = Math.max(maxDelay, resolver.getDestinationTopicByName(mainListenerId, topic)
-						.getDestinationDelay());
+				destinationTopics.add(resolver.getDestinationTopicByName(mainListenerId, topic));
 			}
 			catch (RuntimeException ex) {
-				LOGGER.debug(ex, () -> "No back off configured for topic " + topic + " of listener "
-						+ mainListenerId + "; keeping the default limit");
+				LOGGER.debug(ex, () -> "No retry topic configuration found for topic " + topic + " of listener "
+						+ mainListenerId + "; keeping the default back off limit and no main topic delay");
 			}
 		}
+		return destinationTopics;
+	}
+
+	private static Duration maxConfiguredBackOff(List<DestinationTopic> destinationTopics) {
+		long maxDelay = 0;
+		for (DestinationTopic destinationTopic : destinationTopics) {
+			maxDelay = Math.max(maxDelay, destinationTopic.getDestinationDelay());
+		}
 		return Duration.ofMillis(maxDelay);
+	}
+
+	private static Duration mainTopicDelay(List<DestinationTopic> destinationTopics) {
+		long delay = 0;
+		for (DestinationTopic destinationTopic : destinationTopics) {
+			if (destinationTopic.isMainTopic()) {
+				delay = Math.max(delay, destinationTopic.getDestinationDelay());
+			}
+		}
+		return Duration.ofMillis(delay);
 	}
 
 	private static String resolveMainListenerId(ConcurrentMessageListenerContainer<?, ?> container) {

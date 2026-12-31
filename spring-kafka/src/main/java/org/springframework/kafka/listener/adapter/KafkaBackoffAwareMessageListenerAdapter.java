@@ -49,6 +49,8 @@ public class KafkaBackoffAwareMessageListenerAdapter<K, V>
 
 	private long maxBackoffMs = DEFAULT_MAX_BACKOFF_MS;
 
+	private long initialDelayMs;
+
 	private final String listenerId;
 
 	private final String backoffTimestampHeader;
@@ -106,10 +108,25 @@ public class KafkaBackoffAwareMessageListenerAdapter<K, V>
 		this.maxBackoffMs = Math.max(DEFAULT_MAX_BACKOFF_MS, backOffMs);
 	}
 
+	/**
+	 * Set a delay to wait, counted from the record timestamp, before a record without a
+	 * back off timestamp header is processed. Used to delay the first processing attempt
+	 * of records consumed from the main topic of a retryable endpoint. Defaults to zero,
+	 * meaning such records are processed immediately.
+	 * @param initialDelay the delay.
+	 * @since 4.3
+	 */
+	public void setInitialDelay(Duration initialDelay) {
+		Assert.notNull(initialDelay, "'initialDelay' cannot be null");
+		Assert.isTrue(!initialDelay.isNegative(), "'initialDelay' cannot be negative");
+		this.initialDelayMs = initialDelay.toMillis();
+	}
+
 	@Override
 	public void onMessage(ConsumerRecord<K, V> consumerRecord, @Nullable Acknowledgment acknowledgment,
 								@Nullable Consumer<?, ?> consumer) {
 		maybeGetBackoffTimestamp(consumerRecord)
+				.or(() -> maybeGetInitialDelayTimestamp(consumerRecord))
 				.ifPresent(nextExecutionTimestamp -> this.kafkaConsumerBackoffManager
 						.backOffIfNecessary(createContext(consumerRecord, nextExecutionTimestamp, consumer)));
 		try {
@@ -158,6 +175,16 @@ public class KafkaBackoffAwareMessageListenerAdapter<K, V>
 						+ "of %d ms, which exceeds the maximum of %d ms; the record is processed immediately",
 				this.backoffTimestampHeader, data.topic(), data.partition(), data.offset(), pauseMs, this.maxBackoffMs));
 		return false;
+	}
+
+	private Optional<Long> maybeGetInitialDelayTimestamp(ConsumerRecord<K, V> data) {
+		if (this.initialDelayMs == 0 || data.timestamp() < 0) {
+			return Optional.empty();
+		}
+		long recordTimestamp = data.timestamp();
+		return Optional.of(recordTimestamp > Long.MAX_VALUE - this.initialDelayMs
+				? Long.MAX_VALUE
+				: recordTimestamp + this.initialDelayMs);
 	}
 
 	/*
