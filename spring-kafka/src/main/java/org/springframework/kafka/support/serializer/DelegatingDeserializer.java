@@ -54,9 +54,9 @@ public class DelegatingDeserializer implements Deserializer<Object> {
 
 	/**
 	 * Construct an instance with the supplied mapping of selectors to delegate
-	 * deserializers. The selector must be supplied in the
-	 * {@link DelegatingSerializer#KEY_SERIALIZATION_SELECTOR_CONFIG} and
-	 * {@link DelegatingSerializer#VALUE_SERIALIZATION_SELECTOR_CONFIG} headers.
+	 * deserializers. Supply the selector in the
+	 * {@link DelegatingSerializer#KEY_SERIALIZATION_SELECTOR} header for keys or the
+	 * {@link DelegatingSerializer#VALUE_SERIALIZATION_SELECTOR} header for values.
 	 * @param delegates the map of delegates.
 	 */
 	public DelegatingDeserializer(Map<String, Deserializer<?>> delegates) {
