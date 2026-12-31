@@ -926,6 +926,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 
 		private final @Nullable MessagingMessageListenerAdapter<K, V> asyncResultAdapter;
 
+		private @Nullable MessagingMessageListenerAdapter<K, V> asyncRetryAdapter;
+
 		private volatile long stopRequestedAt;
 
 		// Gates the dispatch-loop sync-failure detection so publish-and-done recoverers
@@ -1002,7 +1004,8 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 					@SuppressWarnings("unchecked")
 					RecordMessagingMessageListenerAdapter<K, V> adapter =
 							(RecordMessagingMessageListenerAdapter<K, V>) target;
-					adapter.setCallbackForAsyncFailure(this::callbackForAsyncFailure);
+					this.asyncRetryAdapter = adapter;
+					adapter.addCallbackForAsyncFailure(this.consumer, this::callbackForAsyncFailure);
 				}
 			}
 			else {
@@ -2195,6 +2198,9 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			this.monitorTask.cancel(true);
 			if (!this.taskSchedulerExplicitlySet) {
 				((ThreadPoolTaskScheduler) this.taskScheduler).destroy();
+			}
+			if (this.asyncRetryAdapter != null) {
+				this.asyncRetryAdapter.removeCallbackForAsyncFailure(this.consumer);
 			}
 			if (this.asyncResultAdapter != null) {
 				this.asyncResultAdapter.removeCallbackForAsyncResult(this.consumer);
