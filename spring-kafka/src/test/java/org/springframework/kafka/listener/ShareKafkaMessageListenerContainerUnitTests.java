@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -80,6 +81,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willAnswer;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
@@ -1237,6 +1239,117 @@ public class ShareKafkaMessageListenerContainerUnitTests {
 		assertThatExceptionOfType(RuntimeException.class)
 				.isThrownBy(container::start)
 				.withMessage("failed to create consumer");
+		assertThat(failedEvent.get()).isNotNull();
+	}
+
+	@Test
+	void shouldCloseShareConsumerWhenSubscribeFailsDuringStartup() {
+		@SuppressWarnings("unchecked")
+		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		given(this.shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of());
+		given(this.shareConsumerFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+		willThrow(new RuntimeException("failed to subscribe")).given(mockConsumer).subscribe(any());
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		containerProperties.setShareAutoRenewLocks(true);
+
+		List<ExecutorService> createdExecutors = new ArrayList<>();
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties) {
+
+					@Override
+					ExecutorService newDispatchExecutor(@Nullable String consumerClientId) {
+						ExecutorService executor = super.newDispatchExecutor(consumerClientId);
+						createdExecutors.add(executor);
+						return executor;
+					}
+
+				};
+
+		AtomicReference<ConsumerFailedToStartEvent> failedEvent = new AtomicReference<>();
+		container.setApplicationEventPublisher(event -> {
+			if (event instanceof ConsumerFailedToStartEvent failed) {
+				failedEvent.set(failed);
+			}
+		});
+
+		assertThatExceptionOfType(RuntimeException.class)
+				.isThrownBy(container::start)
+				.withMessage("failed to subscribe");
+		verify(mockConsumer).close();
+		assertThat(createdExecutors).isEmpty();
+		assertThat(failedEvent.get()).isNotNull();
+	}
+
+	@Test
+	void shouldCloseShareConsumerWhenCallbackRegistrationFailsDuringStartup() {
+		@SuppressWarnings("unchecked")
+		ShareConsumer<String, String> mockConsumer = mock(ShareConsumer.class);
+		given(this.shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of());
+		given(this.shareConsumerFactory.createShareConsumer(any(), any(), any())).willReturn(mockConsumer);
+		willThrow(new RuntimeException("failed to set callback"))
+				.given(mockConsumer).setAcknowledgementCommitCallback(any());
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		containerProperties.setAcknowledgementCommitCallback((offsets, ex) -> { });
+
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties);
+
+		assertThatExceptionOfType(RuntimeException.class)
+				.isThrownBy(container::start)
+				.withMessage("failed to set callback");
+		verify(mockConsumer).close();
+	}
+
+	@Test
+	void shouldShutDownDispatchExecutorAndCloseBuiltConsumersWhenLaterConsumerFailsStartup() {
+		@SuppressWarnings("unchecked")
+		ShareConsumer<String, String> firstConsumer = mock(ShareConsumer.class);
+		@SuppressWarnings("unchecked")
+		ShareConsumer<String, String> secondConsumer = mock(ShareConsumer.class);
+		given(this.shareConsumerFactory.getConfigurationProperties()).willReturn(Map.of());
+		given(this.shareConsumerFactory.createShareConsumer(any(), eq("failedStartup-0"), any()))
+				.willReturn(firstConsumer);
+		given(this.shareConsumerFactory.createShareConsumer(any(), eq("failedStartup-1"), any()))
+				.willReturn(secondConsumer);
+		willThrow(new RuntimeException("second subscribe failed")).given(secondConsumer).subscribe(any());
+
+		ContainerProperties containerProperties = new ContainerProperties("test-topic");
+		containerProperties.setMessageListener(this.messageListener);
+		containerProperties.setShareAutoRenewLocks(true);
+
+		List<ExecutorService> createdExecutors = new ArrayList<>();
+		ShareKafkaMessageListenerContainer<String, String> container =
+				new ShareKafkaMessageListenerContainer<>(this.shareConsumerFactory, containerProperties) {
+
+					@Override
+					ExecutorService newDispatchExecutor(@Nullable String consumerClientId) {
+						ExecutorService executor = super.newDispatchExecutor(consumerClientId);
+						createdExecutors.add(executor);
+						return executor;
+					}
+
+				};
+		container.setBeanName("failedStartup");
+		container.setConcurrency(2);
+
+		AtomicReference<ConsumerFailedToStartEvent> failedEvent = new AtomicReference<>();
+		container.setApplicationEventPublisher(event -> {
+			if (event instanceof ConsumerFailedToStartEvent failed) {
+				failedEvent.set(failed);
+			}
+		});
+
+		assertThatExceptionOfType(RuntimeException.class)
+				.isThrownBy(container::start)
+				.withMessage("second subscribe failed");
+		verify(firstConsumer).close();
+		verify(secondConsumer).close();
+		assertThat(createdExecutors).hasSize(1);
+		assertThat(createdExecutors.get(0).isShutdown()).isTrue();
 		assertThat(failedEvent.get()).isNotNull();
 	}
 
