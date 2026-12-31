@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 /**
  * @author Vasyl Sarzhynskyi
+ * @author DongKi Kim
  */
 public class MicrometerHolderTests {
 

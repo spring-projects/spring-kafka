@@ -24,6 +24,7 @@ import org.springframework.util.Assert;
  * A wrapper for micrometer timers when available on the class path.
  *
  * @author Gary Russell
+ * @author DongKi Kim
  * @since 2.5
  *
  */
