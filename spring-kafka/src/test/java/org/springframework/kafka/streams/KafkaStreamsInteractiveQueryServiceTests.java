@@ -5,10 +5,10 @@
 
 package org.springframework.kafka.streams;
 
-import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -18,6 +18,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.serialization.IntegerSerializer;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.KeyQueryMetadata;
 import org.apache.kafka.streams.KeyValue;
 import org.apache.kafka.streams.StoreQueryParameters;
 import org.apache.kafka.streams.StreamsBuilder;
@@ -61,6 +62,8 @@ import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -68,6 +71,7 @@ import static org.mockito.Mockito.verify;
 /**
  * @author Soby Chacko
  * @author Sanghyeok An
+ * @author Arup Halder
  * @since 3.2.0
  */
 @SpringJUnitConfig
@@ -137,13 +141,11 @@ class KafkaStreamsInteractiveQueryServiceTests {
 		KafkaStreams kafkaStreams = spy(this.streamsBuilderFactoryBean.getKafkaStreams());
 		assertThat(kafkaStreams).isNotNull();
 
-		Field kafkaStreamsField = KafkaStreamsInteractiveQueryService.class.getDeclaredField("kafkaStreams");
-		kafkaStreamsField.setAccessible(true);
-		kafkaStreamsField.set(interactiveQueryService, kafkaStreams);
+		KafkaStreamsInteractiveQueryService queryService = queryServiceFor(kafkaStreams);
 
 		assertThatExceptionOfType(IllegalStateException.class)
 				.isThrownBy(() -> {
-					this.interactiveQueryService
+					queryService
 					.retrieveQueryableStore(NON_EXISTENT_STORE, QueryableStoreTypes.keyValueStore());
 				})
 				.withMessageContaining("Error retrieving state store: my-non-existent-store");
@@ -202,15 +204,13 @@ class KafkaStreamsInteractiveQueryServiceTests {
 		KafkaStreams kafkaStreams = spy(this.streamsBuilderFactoryBean.getKafkaStreams());
 		assertThat(kafkaStreams).isNotNull();
 
-		Field kafkaStreamsField = KafkaStreamsInteractiveQueryService.class.getDeclaredField("kafkaStreams");
-		kafkaStreamsField.setAccessible(true);
-		kafkaStreamsField.set(interactiveQueryService, kafkaStreams);
+		KafkaStreamsInteractiveQueryService queryService = queryServiceFor(kafkaStreams);
 
 		IntegerSerializer serializer = new IntegerSerializer();
 
 		assertThatExceptionOfType(IllegalStateException.class)
 				.isThrownBy(() -> {
-					this.interactiveQueryService.getKafkaStreamsApplicationHostInfo(NON_EXISTENT_STORE, 12345,
+					queryService.getKafkaStreamsApplicationHostInfo(NON_EXISTENT_STORE, 12345,
 							serializer);
 				})
 				.withMessage("Error when retrieving state store.")
@@ -218,6 +218,51 @@ class KafkaStreamsInteractiveQueryServiceTests {
 
 		verify(kafkaStreams, times(3)).queryMetadataForKey(NON_EXISTENT_STORE, 12345,
 				serializer);
+	}
+
+	@Test
+	void currentKafkaStreamsIsUsedAfterFactoryBeanRestart() {
+		KafkaStreams beforeRestart = mock();
+		KafkaStreams afterRestart = mock();
+		ReadOnlyKeyValueStore<Object, Object> storeBeforeRestart = mock();
+		ReadOnlyKeyValueStore<Object, Object> storeAfterRestart = mock();
+		HostInfo hostBeforeRestart = new HostInfo("before", 8080);
+		HostInfo hostAfterRestart = new HostInfo("after", 8080);
+		IntegerSerializer serializer = new IntegerSerializer();
+		given(beforeRestart.store(any())).willReturn(storeBeforeRestart);
+		given(afterRestart.store(any())).willReturn(storeAfterRestart);
+		given(beforeRestart.queryMetadataForKey(STATE_STORE, 123, serializer))
+				.willReturn(new KeyQueryMetadata(hostBeforeRestart, Set.of(), 0));
+		given(afterRestart.queryMetadataForKey(STATE_STORE, 123, serializer))
+				.willReturn(new KeyQueryMetadata(hostAfterRestart, Set.of(), 0));
+
+		StreamsBuilderFactoryBean factoryBean = mock();
+		given(factoryBean.getKafkaStreams()).willReturn(beforeRestart);
+		KafkaStreamsInteractiveQueryService queryService = new KafkaStreamsInteractiveQueryService(factoryBean);
+
+		ReadOnlyKeyValueStore<Object, Object> store = queryService.retrieveQueryableStore(STATE_STORE,
+				QueryableStoreTypes.keyValueStore());
+		assertThat(store).isSameAs(storeBeforeRestart);
+		assertThat(queryService.getKafkaStreamsApplicationHostInfo(STATE_STORE, 123, serializer))
+				.isEqualTo(hostBeforeRestart);
+
+		given(factoryBean.getKafkaStreams()).willReturn(afterRestart);
+
+		store = queryService.retrieveQueryableStore(STATE_STORE,
+				QueryableStoreTypes.keyValueStore());
+		assertThat(store).isSameAs(storeAfterRestart);
+		assertThat(queryService.getKafkaStreamsApplicationHostInfo(STATE_STORE, 123, serializer))
+				.isEqualTo(hostAfterRestart);
+	}
+
+	private static KafkaStreamsInteractiveQueryService queryServiceFor(KafkaStreams kafkaStreams) {
+		StreamsBuilderFactoryBean factoryBean = mock();
+		given(factoryBean.getKafkaStreams()).willReturn(kafkaStreams);
+		KafkaStreamsInteractiveQueryService queryService = new KafkaStreamsInteractiveQueryService(factoryBean);
+		RetryTemplate retryTemplate = new RetryTemplate();
+		retryTemplate.setRetryPolicy(RetryPolicy.builder().maxRetries(2).delay(Duration.ZERO).build());
+		queryService.setRetryTemplate(retryTemplate);
+		return queryService;
 	}
 
 	@Configuration
