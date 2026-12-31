@@ -51,6 +51,7 @@ import org.springframework.util.StringUtils;
  * @author Torsten Schleede
  * @author Ivan Ponomarev
  * @author Omer Celik
+ * @author Yingzi Zhang
  *
  * @deprecated since 4.0 in favor of {@link JacksonJsonDeserializer} for Jackson 3.
  */
@@ -665,6 +666,7 @@ public class JsonDeserializer<T> implements Deserializer<T> {
 		result.removeTypeHeaders = this.removeTypeHeaders;
 		result.typeMapper = this.typeMapper;
 		result.typeMapperExplicitlySet = this.typeMapperExplicitlySet;
+		result.typeResolver = this.typeResolver;
 		return result;
 	}
 
