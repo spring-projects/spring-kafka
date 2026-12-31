@@ -28,6 +28,7 @@ import org.springframework.util.Assert;
  * @author Wang Zhiyang
  * @author Soby Chacko
  * @author Stephane Nicoll
+ * @author Hyunseung LIM
  *
  * @since 2.3
  */
@@ -73,7 +74,8 @@ public class RetryingDeserializer<T> implements Deserializer<T> {
 
 	@Override
 	public @Nullable T deserialize(String topic, Headers headers, ByteBuffer data) {
-		return execute(() -> this.delegate.deserialize(topic, headers, data));
+		return execute(() -> this.delegate.deserialize(topic, headers,
+				data == null ? null : data.duplicate().order(data.order())));
 	}
 
 	@Override
