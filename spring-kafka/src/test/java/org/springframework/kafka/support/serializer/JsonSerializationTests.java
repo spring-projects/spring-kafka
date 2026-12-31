@@ -47,6 +47,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 /**
  * @author Igor Stepanov
@@ -57,6 +60,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
  * @author Ivan Ponomarev
  * @author Soby Chacko
  * @author Ngoc Nhan
+ * @author Hyunseung LIM
  */
 public class JsonSerializationTests {
 
@@ -192,11 +196,11 @@ public class JsonSerializationTests {
 		// Without the type header, the retry would read this value as a Long.
 		byte[] data = this.jsonWriter.serialize(this.topic, (long) Integer.MAX_VALUE + 1);
 		RetryPolicy policy = RetryPolicy.builder().maxRetries(1).delay(Duration.ZERO).build();
-		try (var retry = new RetryingDeserializer<>(new JacksonJsonDeserializer<>(Object.class),
-				new RetryTemplate(policy))) {
-
+		var reader = spy(new JacksonJsonDeserializer<>(Object.class));
+		try (var retry = new RetryingDeserializer<>(reader, new RetryTemplate(policy))) {
 			assertThatExceptionOfType(SerializationException.class)
 					.isThrownBy(() -> retry.deserialize(this.topic, headers, data));
+			verify(reader, times(2)).deserialize(this.topic, headers, data);
 			assertThat(headers.lastHeader("__TypeId__")).isNotNull();
 		}
 	}
