@@ -139,6 +139,11 @@ You can either subclass `DefaultKafkaTemplateObservationConvention` or `DefaultK
 
 See xref:appendix/micrometer.adoc#observation-gen[Micrometer Observation Documentation] for details of the default observations that are recorded.
 
+If a record does not reach its `@KafkaListener` method after the observation has started, the observation is still stopped.
+This is the case, for example, when a `RecordInterceptor` returns `null` or throws an exception, when deserialization fails, or when a record in a retry topic is not due yet.
+If there is an exception, it is recorded as the error of the observation; for a record that is not due yet, this is a `KafkaBackoffException`.
+Previously, such an observation could remain open.
+
 Starting with version 3.0.6, you can add dynamic tags to the timers and traces, based on information in the consumer or producer records.
 To do so, add a custom `KafkaListenerObservationConvention` and/or `KafkaTemplateObservationConvention` to the listener container properties or `KafkaTemplate` respectively.
 The `record` property in both observation contexts contains the `ConsumerRecord` or `ProducerRecord` respectively.

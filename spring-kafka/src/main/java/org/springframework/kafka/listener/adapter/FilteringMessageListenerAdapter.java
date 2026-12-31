@@ -25,6 +25,7 @@ import org.springframework.util.Assert;
  *
  * @author Gary Russell
  * @author Jinhui Kim
+ * @author WooSeung Kim
  *
  */
 public class FilteringMessageListenerAdapter<K, V>
@@ -90,6 +91,7 @@ public class FilteringMessageListenerAdapter<K, V>
 	private void stopCurrentObservation() {
 		Observation currentObservation = this.observationRegistry.getCurrentObservation();
 		if (currentObservation != null) {
+			currentObservation.getContext().put(RecordMessagingMessageListenerAdapter.class, Boolean.TRUE);
 			currentObservation.stop();
 		}
 	}
