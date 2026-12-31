@@ -56,6 +56,7 @@ import static org.mockito.Mockito.verify;
  * @author Gary Russell
  * @author Chris Gilbert
  * @author Artem Bilan
+ * @author WooSeung Kim
  * @author Adrian Gygax
  * @author Soby Chacko
  * @author Yaniv Nahoum
@@ -115,6 +116,43 @@ public class DefaultKafkaConsumerFactoryTests {
 
 		assertThat(consumerConfig.getInt(ConsumerConfig.MAX_POLL_RECORDS_CONFIG)).isEqualTo(2);
 		assertThat(consumerConfig.getString(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG)).isEqualTo("earliest");
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void inheritsDefaultConsumerProperties(boolean withExplicitOverride) {
+		Map<String, Object> configs = KafkaTestUtils.consumerProps(this.embeddedKafka, "group", false);
+		configs.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+		configs.put(ConsumerConfig.CLIENT_ID_CONFIG, "client");
+		configs.put(ConsumerConfig.FETCH_MIN_BYTES_CONFIG, 10);
+		Properties defaults = new Properties();
+		defaults.setProperty(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+		defaults.setProperty(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, "50");
+		defaults.setProperty(ConsumerConfig.GROUP_ID_CONFIG, "ignored");
+		defaults.setProperty(ConsumerConfig.CLIENT_ID_CONFIG, "ignored");
+		defaults.put(ConsumerConfig.FETCH_MIN_BYTES_CONFIG, 20);
+		Properties overrides = new Properties(defaults);
+		if (withExplicitOverride) {
+			overrides.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 2);
+		}
+		AtomicReference<ConsumerConfig> capturedConfig = new AtomicReference<>();
+		DefaultKafkaConsumerFactory<String, String> factory = new DefaultKafkaConsumerFactory<>(configs) {
+
+			@Override
+			protected Consumer<String, String> createRawConsumer(Map<String, Object> configProps) {
+				capturedConfig.set(new ConsumerConfig(configProps));
+				return mock();
+			}
+		};
+
+		factory.createConsumer(null, null, null, overrides);
+
+		ConsumerConfig config = capturedConfig.get();
+		assertThat(config.getString(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG)).isEqualTo("earliest");
+		assertThat(config.getInt(ConsumerConfig.MAX_POLL_RECORDS_CONFIG)).isEqualTo(withExplicitOverride ? 2 : 50);
+		assertThat(config.getString(ConsumerConfig.GROUP_ID_CONFIG)).isEqualTo("group");
+		assertThat(config.getString(ConsumerConfig.CLIENT_ID_CONFIG)).isEqualTo("client");
+		assertThat(config.getInt(ConsumerConfig.FETCH_MIN_BYTES_CONFIG)).isEqualTo(10);
 	}
 
 	@Test
