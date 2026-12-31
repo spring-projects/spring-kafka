@@ -319,10 +319,10 @@ To configure using properties, use the following syntax:
 [source, java]
 ----
 producerProps.put(DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
-    "thing1:com.example.MyThing1Serializer, thing2:com.example.MyThing2Serializer")
+    "thing1:com.example.MyThing1Serializer, thing2:com.example.MyThing2Serializer");
 
-consumerProps.put(DelegatingDeserializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
-    "thing1:com.example.MyThing1Deserializer, thing2:com.example.MyThing2Deserializer")
+consumerProps.put(DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
+    "thing1:com.example.MyThing1Deserializer, thing2:com.example.MyThing2Deserializer");
 ----
 
 Producers would then set the `DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR` header to `thing1` or `thing2`.
@@ -331,7 +331,7 @@ This technique supports sending different types to the same topic (or different 
 
 NOTE: Starting with version 2.5.1, it is not necessary to set the selector header, if the type (key or value) is one of the standard types supported by `Serdes` (`Long`, `Integer`, etc).
 Instead, the serializer will set the header to the class name of the type.
-It is not necessary to configure serializers for these types, they will be created (once) dynamically.
+The serializer creates delegates for these types dynamically, so you do not need to configure them.
 
 [[delegating-serdes-types]]
 The `DelegatingDeserializer` only uses the configured delegates; it does not create deserializers for these types dynamically.
@@ -340,10 +340,13 @@ If you relied on that behavior, records for these types are now returned as raw 
 
 [source, java]
 ----
-consumerProps.put(DelegatingDeserializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
+consumerProps.put(DelegatingSerializer.VALUE_SERIALIZATION_SELECTOR_CONFIG,
     "java.lang.Long:org.apache.kafka.common.serialization.LongDeserializer, "
-        + "java.lang.String:org.apache.kafka.common.serialization.StringDeserializer")
+        + "java.lang.String:org.apache.kafka.common.serialization.StringDeserializer");
 ----
+
+If the consumer also needs `thing1` and `thing2`, include their mappings in the same comma-delimited list.
+A second `put` for the same key replaces the previous value.
 
 For a `ByteBuffer`, the serializer sets the header to the class name of the concrete buffer (for example, `java.nio.HeapByteBuffer`), so use that class name as the selector.
 
@@ -401,8 +404,8 @@ public ProducerFactory<Integer, Object> producerFactory(Map<String, Object> conf
             new IntegerSerializer(),
             new DelegatingByTopicSerializer(Map.of(
                     Pattern.compile("topic[0-4]"), new ByteArraySerializer(),
-                    Pattern.compile("topic[5-9]"), new StringSerializer())),
-                    new JacksonJsonSerializer<Object>());  // default
+                    Pattern.compile("topic[5-9]"), new StringSerializer()),
+                    new JacksonJsonSerializer<Object>()));  // default
 }
 ----
 
