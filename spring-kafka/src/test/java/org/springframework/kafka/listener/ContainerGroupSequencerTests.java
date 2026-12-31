@@ -12,12 +12,16 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import org.apache.commons.logging.LogFactory;
+import org.apache.kafka.clients.consumer.MockConsumer;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.EventListener;
@@ -32,6 +36,7 @@ import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.kafka.event.ContainerStoppedEvent;
+import org.springframework.kafka.event.ListenerContainerIdleEvent;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.condition.LogLevels;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -39,6 +44,8 @@ import org.springframework.kafka.test.utils.KafkaTestUtils;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -116,6 +123,77 @@ public class ContainerGroupSequencerTests {
 		verify(withoutInterval).setAutoStartup(false);
 		assertThat(withIntervalProperties.getIdleEventInterval()).isEqualTo(1000L);
 		assertThat(withoutIntervalProperties.getIdleEventInterval()).isEqualTo(5000L);
+	}
+
+	@Test
+	void firstGroupStartsAfterSequencerRestart() {
+		restartAndVerifyOnlyFirstGroupRunning(context -> {
+			ContainerGroupSequencer sequencer = context.getBean(ContainerGroupSequencer.class);
+			sequencer.stop();
+			sequencer.start();
+		});
+	}
+
+	@Test
+	void firstGroupStartsAfterContextPauseAndRestart() {
+		restartAndVerifyOnlyFirstGroupRunning(context -> {
+			context.pause();
+			context.restart();
+		});
+	}
+
+	@Test
+	void onlyFirstGroupStartsAfterContextStopAndStart() {
+		restartAndVerifyOnlyFirstGroupRunning(context -> {
+			context.stop();
+			context.start();
+		});
+	}
+
+	private void restartAndVerifyOnlyFirstGroupRunning(Consumer<ConfigurableApplicationContext> restart) {
+		try (ConfigurableApplicationContext context = new AnnotationConfigApplicationContext(RestartConfig.class)) {
+			KafkaListenerEndpointRegistry registry = context.getBean(KafkaListenerEndpointRegistry.class);
+			MessageListenerContainer first = registry.getListenerContainer("first");
+			MessageListenerContainer second = registry.getListenerContainer("second");
+			Object child = ((ConcurrentMessageListenerContainer<?, ?>) first).getContainers().get(0);
+			context.publishEvent(new ListenerContainerIdleEvent(child, first, 0L, "first", null, null, false));
+			await().until(() -> !first.isRunning() && second.isRunning());
+
+			restart.accept(context);
+
+			assertThat(first.isRunning()).isTrue();
+			assertThat(second.isRunning()).isFalse();
+		}
+	}
+
+	// Not a @Configuration; it would be added to this test's own context
+	@EnableKafka
+	static class RestartConfig {
+
+		@KafkaListener(id = "first", topics = "restart", containerGroup = "g1")
+		void listen1(String in) {
+		}
+
+		@KafkaListener(id = "second", topics = "restart", containerGroup = "g2")
+		void listen2(String in) {
+		}
+
+		@Bean
+		ContainerGroupSequencer sequencer(KafkaListenerEndpointRegistry registry) {
+			return new ContainerGroupSequencer(registry, 60_000, "g1", "g2");
+		}
+
+		@Bean
+		ConcurrentKafkaListenerContainerFactory<Integer, String> kafkaListenerContainerFactory() {
+			ConsumerFactory<Integer, String> cf = mock();
+			given(cf.createConsumer(any(), any(), any(), any()))
+					.willAnswer(invocation -> new MockConsumer<Integer, String>("earliest"));
+			ConcurrentKafkaListenerContainerFactory<Integer, String> factory =
+					new ConcurrentKafkaListenerContainerFactory<>();
+			factory.setConsumerFactory(cf);
+			return factory;
+		}
+
 	}
 
 	@Configuration

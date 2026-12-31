@@ -175,6 +175,12 @@ public class ContainerGroupSequencer implements ApplicationContextAware,
 
 	@Override
 	public synchronized void start() {
+		if (!this.running) {
+			this.groups.forEach(ContainerGroup::release);
+			if (this.currentGroup == null) {
+				resetToFirstGroup();
+			}
+		}
 		if (this.currentGroup != null) {
 			LOGGER.debug(() -> "Starting first group: " + this.currentGroup);
 			this.currentGroup.start();
@@ -188,8 +194,7 @@ public class ContainerGroupSequencer implements ApplicationContextAware,
 			this.groups.add(Objects.requireNonNull(this.applicationContext).getBean(group + ".group", ContainerGroup.class));
 		}
 		if (!this.groups.isEmpty()) {
-			this.iterator = this.groups.iterator();
-			this.currentGroup = this.iterator.next();
+			resetToFirstGroup();
 			this.groups.forEach(grp -> {
 				Collection<String> ids = grp.getListenerIds();
 				ids.forEach(id -> {
@@ -204,11 +209,18 @@ public class ContainerGroupSequencer implements ApplicationContextAware,
 		LOGGER.debug(() -> "Found: " + this.groups);
 	}
 
+	private void resetToFirstGroup() {
+		if (!this.groups.isEmpty()) {
+			this.iterator = this.groups.iterator();
+			this.currentGroup = this.iterator.next();
+		}
+	}
+
 	@Override
 	public synchronized void stop() {
-		this.running = false;
-		if (this.currentGroup != null) {
-			this.currentGroup.stop();
+		if (this.running) {
+			this.running = false;
+			this.groups.forEach(ContainerGroup::suspend);
 			this.currentGroup = null;
 		}
 	}
