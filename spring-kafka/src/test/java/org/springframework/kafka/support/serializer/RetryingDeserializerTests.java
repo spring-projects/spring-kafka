@@ -31,6 +31,7 @@ import static org.mockito.Mockito.verify;
  * @author Gary Russell
  * @author Wang Zhiyang
  * @author Soby Chacko
+ * @author Hyunseung LIM
  * @since 2.3
  */
 class RetryingDeserializerTests {

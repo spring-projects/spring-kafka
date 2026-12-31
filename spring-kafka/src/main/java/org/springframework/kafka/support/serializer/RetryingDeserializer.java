@@ -29,6 +29,7 @@ import org.springframework.util.Assert;
  * @author Soby Chacko
  * @author Stephane Nicoll
  * @author Ngoc Nhan
+ * @author Hyunseung LIM
  *
  * @since 2.3
  */
