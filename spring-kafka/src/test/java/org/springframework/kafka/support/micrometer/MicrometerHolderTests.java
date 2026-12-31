@@ -18,6 +18,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 /**
  * @author Vasyl Sarzhynskyi
+ * @author DongKi Kim
  */
 public class MicrometerHolderTests {
 
@@ -60,6 +62,32 @@ public class MicrometerHolderTests {
 		verify(ctx, times(1)).getBeanProvider(any(Class.class));
 		verify(sample, times(1)).stop(any(Timer.class));
 		verifyNoMoreInteractions(ctx, sample);
+	}
+
+	@Test
+	void destroyRemovesRecordSpecificTimers() {
+		try (GenericApplicationContext context = new GenericApplicationContext()) {
+			SimpleMeterRegistry registry = new SimpleMeterRegistry();
+			context.registerBean(MeterRegistry.class, () -> registry);
+			context.refresh();
+			MicrometerHolder holder = new MicrometerHolder(context, "listener",
+					"spring.kafka.listener", "Kafka Listener Timer",
+					record -> Map.of("topic", record == null ? "none" : record.toString()));
+			Timer unrelated = Timer.builder("spring.kafka.listener")
+					.tags("name", "otherListener", "result", "success", "exception", "none",
+							"topic", "none")
+					.register(registry);
+
+			holder.success(holder.start(), "one");
+			holder.success(holder.start(), "two");
+			holder.failure(holder.start(), "IllegalStateException", "one");
+			holder.failure(holder.start(), "IllegalArgumentException");
+
+			assertThat(registry.find("spring.kafka.listener").tag("name", "listener").timers()).hasSize(5);
+			holder.destroy();
+
+			assertThat(registry.find("spring.kafka.listener").timers()).containsExactly(unrelated);
+		}
 	}
 
 	@Test
