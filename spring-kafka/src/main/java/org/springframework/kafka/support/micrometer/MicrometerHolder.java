@@ -6,6 +6,7 @@
 package org.springframework.kafka.support.micrometer;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
@@ -31,6 +32,8 @@ public final class MicrometerHolder {
 	private static final String NONE_EXCEPTION_METERS_KEY = "none";
 
 	private final Map<String, Timer> meters = new ConcurrentHashMap<>();
+
+	private final Set<Timer> registeredTimers = ConcurrentHashMap.newKeySet();
 
 	@SuppressWarnings("NullAway.Init")
 	private final MeterRegistry registry;
@@ -150,6 +153,7 @@ public final class MicrometerHolder {
 			extra.forEach(builder::tag);
 		}
 		Timer registeredTimer = builder.register(this.registry);
+		this.registeredTimers.add(registeredTimer);
 		if (record == null) {
 			this.meters.put(exception, registeredTimer);
 		}
@@ -161,8 +165,9 @@ public final class MicrometerHolder {
 	 */
 	public void destroy() {
 		if (this.registry != null) {
-			this.meters.values().forEach(this.registry::remove);
+			this.registeredTimers.forEach(this.registry::remove);
 		}
+		this.registeredTimers.clear();
 		this.meters.clear();
 	}
 
