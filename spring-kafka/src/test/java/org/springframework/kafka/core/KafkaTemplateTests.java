@@ -21,11 +21,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.tck.TestObservationRegistry;
+import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.producer.Callback;
+import org.apache.kafka.clients.producer.MockProducer;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerInterceptor;
@@ -51,7 +55,9 @@ import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.kafka.KafkaException;
+import org.springframework.kafka.mock.MockProducerFactory;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.kafka.support.CompositeProducerInterceptor;
 import org.springframework.kafka.support.CompositeProducerListener;
@@ -97,6 +103,7 @@ import static org.springframework.kafka.test.assertj.KafkaConditions.value;
  * @author Soby Chacko
  * @author Gurps Bassi
  * @author Minju Kim
+ * @author WooSeung Kim
  */
 @EmbeddedKafka(topics = { KafkaTemplateTests.INT_KEY_TOPIC, KafkaTemplateTests.STRING_KEY_TOPIC,
 		KafkaTemplateTests.RECEIVE_TOPIC })
@@ -647,6 +654,31 @@ public class KafkaTemplateTests {
 				.extracting(ConsumerRecord::offset)
 				.isEqualTo(offset);
 		pf.destroy();
+	}
+
+	@Test
+	void observationWithMockProducerFactoryAndKafkaAdminInContext() {
+		MockProducer<String, String> producer =
+				new MockProducer<>(true, null, new StringSerializer(), new StringSerializer());
+		TestObservationRegistry observationRegistry = TestObservationRegistry.create();
+		try (GenericApplicationContext context = new GenericApplicationContext()) {
+			context.registerBean(KafkaAdmin.class, () -> mock());
+			context.registerBean(ObservationRegistry.class, () -> observationRegistry);
+			context.registerBean(KafkaTemplate.class, () -> {
+				KafkaTemplate<String, String> template = new KafkaTemplate<>(new MockProducerFactory<>(() -> producer));
+				template.setObservationEnabled(true);
+				return template;
+			});
+			context.refresh();
+
+			@SuppressWarnings("unchecked")
+			KafkaTemplate<String, String> template = context.getBean(KafkaTemplate.class);
+			assertThat(template.getKafkaAdmin()).isNull();
+			template.send("orders", "test");
+		}
+		assertThat(producer.history()).hasSize(1);
+		TestObservationRegistryAssert.assertThat(observationRegistry)
+				.hasObservationWithNameEqualTo("spring.kafka.template");
 	}
 
 	@ParameterizedTest(name = "{0} is invalid")
