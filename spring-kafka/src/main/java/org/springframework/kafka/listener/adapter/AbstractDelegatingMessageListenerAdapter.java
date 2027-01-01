@@ -24,6 +24,7 @@ import org.springframework.kafka.listener.ListenerUtils;
  * @param <T> the delegate type.
  *
  * @author Gary Russell
+ * @author Kanaiya Thacker
  * @since 1.1
  *
  */
@@ -79,6 +80,20 @@ public abstract class AbstractDelegatingMessageListenerAdapter<T>
 	public void onIdleContainer(Map<TopicPartition, Long> assignments, ConsumerSeekCallback callback) {
 		if (this.seekAware != null) {
 			this.seekAware.onIdleContainer(assignments, callback);
+		}
+	}
+
+	@Override
+	public void onFirstPoll() {
+		if (this.seekAware != null) {
+			this.seekAware.onFirstPoll();
+		}
+	}
+
+	@Override
+	public void unregisterSeekCallback() {
+		if (this.seekAware != null) {
+			this.seekAware.unregisterSeekCallback();
 		}
 	}
 

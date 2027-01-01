@@ -62,9 +62,10 @@ public interface ConsumerSeekAware {
 	}
 
 	/**
-	 * When using manual partition assignment, called when the first poll has completed;
-	 * useful when using {@code auto.offset.reset=latest} and you need to wait until the
-	 * initial position has been established.
+	 * Called once for each consumer, after its first poll when using manual partition
+	 * assignment, or after its first partition assignment otherwise; useful when using
+	 * {@code auto.offset.reset=latest} and you need to wait until the initial position
+	 * has been established.
 	 * @since 2.8.8
 	 */
 	default void onFirstPoll() {

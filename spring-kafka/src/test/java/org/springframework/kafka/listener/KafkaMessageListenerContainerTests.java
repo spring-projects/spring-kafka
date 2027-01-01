@@ -66,6 +66,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
@@ -4936,6 +4937,65 @@ public class KafkaMessageListenerContainerTests {
 			return i.callRealMethod();
 		}).given(spy).isRunning();
 		return spy;
+	}
+
+	@SuppressWarnings("unchecked")
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void recordsAreDeliveredWhenOnFirstPollThrows(boolean manualAssignment) throws Exception {
+		ConsumerFactory<Integer, String> cf = mock(ConsumerFactory.class);
+		Consumer<Integer, String> consumer = mock(Consumer.class);
+		given(cf.createConsumer(eq("grp"), eq("clientId"), isNull(), any())).willReturn(consumer);
+		TopicPartition tp0 = new TopicPartition("foo", 0);
+		ConsumerRecords<Integer, String> records = new ConsumerRecords<>(
+				Map.of(tp0, List.of(new ConsumerRecord<>("foo", 0, 0L, 1, "bar"))), Map.of());
+		AtomicReference<ConsumerRebalanceListener> rebalanceListener = new AtomicReference<>();
+		willAnswer(inv -> {
+			rebalanceListener.set(inv.getArgument(1));
+			return null;
+		}).given(consumer).subscribe(any(Collection.class), any(ConsumerRebalanceListener.class));
+		AtomicBoolean polled = new AtomicBoolean();
+		given(consumer.poll(any(Duration.class))).willAnswer(inv -> {
+			if (polled.compareAndSet(false, true)) {
+				if (!manualAssignment) {
+					rebalanceListener.get().onPartitionsAssigned(List.of(tp0));
+				}
+				return records;
+			}
+			Thread.sleep(50);
+			return ConsumerRecords.empty();
+		});
+		CountDownLatch received = new CountDownLatch(1);
+		AtomicBoolean firstPoll = new AtomicBoolean();
+		class Listener implements MessageListener<Integer, String>, ConsumerSeekAware {
+
+			@Override
+			public void onMessage(ConsumerRecord<Integer, String> data) {
+				received.countDown();
+			}
+
+			@Override
+			public void onFirstPoll() {
+				firstPoll.set(true);
+				throw new IllegalStateException("expected");
+			}
+
+		}
+
+		ContainerProperties containerProps = manualAssignment
+				? new ContainerProperties(new TopicPartitionOffset("foo", 0))
+				: new ContainerProperties("foo");
+		containerProps.setGroupId("grp");
+		containerProps.setClientId("clientId");
+		containerProps.setMissingTopicsFatal(false);
+		containerProps.setMessageListener(new Listener());
+		KafkaMessageListenerContainer<Integer, String> container =
+				new KafkaMessageListenerContainer<>(cf, containerProps);
+		container.start();
+
+		assertThat(received.await(10, TimeUnit.SECONDS)).isTrue();
+		assertThat(firstPoll).isTrue();
+		container.stop();
 	}
 
 	@SuppressWarnings("serial")

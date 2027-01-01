@@ -12,6 +12,10 @@ void onPartitionsAssigned(Map<TopicPartition, Long> assignments, ConsumerSeekCal
 void onPartitionsRevoked(Collection<TopicPartition> partitions);
 
 void onIdleContainer(Map<TopicPartition, Long> assignments, ConsumerSeekCallback callback);
+
+void onFirstPoll();
+
+void unregisterSeekCallback();
 ----
 
 The `registerSeekCallback` is called when the container is started and whenever partitions are assigned.
@@ -27,6 +31,11 @@ Starting with version 2.5.5, this method is called, even when using xref:kafka/r
 
 `onPartitionsRevoked` is called when the container is stopped or Kafka revokes assignments.
 You should discard this thread's callback and remove any associations to the revoked partitions.
+
+`onFirstPoll` is called once for each consumer, after its first poll when using manual partition assignment, or after its first partition assignment otherwise.
+
+`unregisterSeekCallback` is called when a consumer terminates.
+You can use it to release any state you hold for that consumer thread.
 
 The callback has the following methods:
 
@@ -196,8 +205,10 @@ public class SeekToLastOnIdleListener extends AbstractConsumerSeekAware {
     * Rewind one partition one record.
     */
     public void rewindOnePartitionOneRecord(String topic, int partition) {
-        getSeekCallbacksFor(new TopicPartition(topic, partition))
-            .forEach(callback -> callback.seekRelative(topic, partition, -1, true));
+        List<ConsumerSeekCallback> callbacks = getSeekCallbacksFor(new TopicPartition(topic, partition));
+        if (callbacks != null) {
+            callbacks.forEach(callback -> callback.seekRelative(topic, partition, -1, true));
+        }
     }
 
 }

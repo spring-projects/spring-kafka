@@ -440,6 +440,20 @@ public abstract class MessagingMessageListenerAdapter<K, V> implements ConsumerS
 		}
 	}
 
+	@Override
+	public void onFirstPoll() {
+		if (this.bean instanceof ConsumerSeekAware csa) {
+			csa.onFirstPoll();
+		}
+	}
+
+	@Override
+	public void unregisterSeekCallback() {
+		if (this.bean instanceof ConsumerSeekAware csa) {
+			csa.unregisterSeekCallback();
+		}
+	}
+
 	protected Message<?> toMessagingMessage(ConsumerRecord<K, V> cRecord, @Nullable Object acknowledgment,
 			@Nullable Object consumer) {
 

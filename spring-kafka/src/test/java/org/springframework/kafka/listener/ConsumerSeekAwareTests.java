@@ -5,6 +5,7 @@
 
 package org.springframework.kafka.listener;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
@@ -12,13 +13,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.kafka.listener.ConsumerSeekAware.ConsumerSeekCallback;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -31,6 +37,7 @@ import static org.mockito.Mockito.verify;
  * @author Borahm Lee
  * @author Yash Kadam
  * @author Minju Kim
+ * @author Kanaiya Thacker
  *
  * @since 2.6
  *
@@ -212,6 +219,86 @@ public class ConsumerSeekAwareTests {
 		finally {
 			exec1.shutdown();
 			exec2.shutdown();
+		}
+	}
+
+	@Test
+	void assignmentDuringUnregisterOfSamePartitionIsKept() throws Exception {
+		assertCallbackSurvivesConcurrentUnregister(true);
+	}
+
+	@Test
+	void unregisterDuringAssignmentOfSamePartitionKeepsNewCallback() throws Exception {
+		assertCallbackSurvivesConcurrentUnregister(false);
+	}
+
+	/*
+	 * Two consumers of one listener use the same partition. The list of callbacks is replaced by one that
+	 * runs the other consumer's operation at the moment it could interfere.
+	 */
+	@SuppressWarnings("unchecked")
+	private void assertCallbackSurvivesConcurrentUnregister(boolean assignWhileUnregistering) throws Exception {
+		class CSA extends AbstractConsumerSeekAware {
+		}
+
+		CSA csa = new CSA();
+		TopicPartition partition = new TopicPartition("foo", 0);
+		ConsumerSeekCallback stopping = mock(ConsumerSeekCallback.class);
+		ConsumerSeekCallback starting = mock(ConsumerSeekCallback.class);
+		var stoppingThread = Executors.newSingleThreadExecutor();
+		var startingThread = Executors.newSingleThreadExecutor();
+		stoppingThread.submit(() -> {
+			csa.registerSeekCallback(stopping);
+			csa.onPartitionsAssigned(Map.of(partition, 0L), stopping);
+		}).get();
+		startingThread.submit(() -> csa.registerSeekCallback(starting)).get();
+		Runnable assign = () -> csa.onPartitionsAssigned(Map.of(partition, 0L), starting);
+		Runnable unregister = csa::unregisterSeekCallback;
+		AtomicReference<Future<?>> other = new AtomicReference<>();
+
+		var map = (Map<TopicPartition, List<ConsumerSeekCallback>>)
+				ReflectionTestUtils.getField(csa, "topicToCallbacks");
+		map.put(partition, new ArrayList<>(map.get(partition)) {
+
+			@Override
+			public boolean isEmpty() {
+				boolean empty = super.isEmpty();
+				if (assignWhileUnregistering && other.get() == null) {
+					other.set(startingThread.submit(assign));
+					waitBriefly(other.get());
+				}
+				return empty;
+			}
+
+			@Override
+			public boolean add(ConsumerSeekCallback callback) {
+				if (!assignWhileUnregistering && other.get() == null) {
+					other.set(stoppingThread.submit(unregister));
+					waitBriefly(other.get());
+				}
+				return super.add(callback);
+			}
+
+		});
+
+		(assignWhileUnregistering ? stoppingThread : startingThread)
+				.submit(assignWhileUnregistering ? unregister : assign).get(10, TimeUnit.SECONDS);
+		other.get().get(10, TimeUnit.SECONDS);
+
+		assertThat(csa.getSeekCallbacksFor(partition)).containsExactly(starting);
+		stoppingThread.shutdown();
+		startingThread.shutdown();
+	}
+
+	private static void waitBriefly(Future<?> future) {
+		try {
+			future.get(500, TimeUnit.MILLISECONDS);
+		}
+		catch (TimeoutException ex) {
+			// expected when the other operation has to wait for this one
+		}
+		catch (Exception ex) {
+			throw new IllegalStateException(ex);
 		}
 	}
 

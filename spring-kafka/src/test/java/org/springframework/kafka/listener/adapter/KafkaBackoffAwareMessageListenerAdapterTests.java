@@ -24,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import org.springframework.kafka.listener.AcknowledgingConsumerAwareMessageListener;
+import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.kafka.listener.KafkaConsumerBackoffManager;
 import org.springframework.kafka.listener.TimestampedException;
 import org.springframework.kafka.retrytopic.RetryTopicHeaders;
@@ -39,12 +40,13 @@ import static org.mockito.BDDMockito.then;
 import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
-
+import static org.mockito.Mockito.withSettings;
 
 /**
  * @author Tomaz Fernandes
  * @author Soby Chacko
  * @author Manoel Angelo
+ * @author Kanaiya Thacker
  * @since 2.7
  */
 @ExtendWith(MockitoExtension.class)
@@ -89,6 +91,20 @@ class KafkaBackoffAwareMessageListenerAdapterTests {
 	private final TopicPartition topicPartition = new TopicPartition(testTopic, testPartition);
 
 	private final String listenerId = "testListenerId";
+
+	@Test
+	void shouldForwardSeekCallbacksToSeekAwareDelegate() {
+		AcknowledgingConsumerAwareMessageListener<Object, Object> seekAwareDelegate =
+				mock(withSettings().extraInterfaces(ConsumerSeekAware.class));
+		KafkaBackoffAwareMessageListenerAdapter<Object, Object> adapter =
+				new KafkaBackoffAwareMessageListenerAdapter<>(seekAwareDelegate, kafkaConsumerBackoffManager, listenerId, clock);
+
+		adapter.onFirstPoll();
+		adapter.unregisterSeekCallback();
+
+		then((ConsumerSeekAware) seekAwareDelegate).should().onFirstPoll();
+		then((ConsumerSeekAware) seekAwareDelegate).should().unregisterSeekCallback();
+	}
 
 	@Test
 	void shouldJustDelegateIfNoBackoffHeaderPresent() {
