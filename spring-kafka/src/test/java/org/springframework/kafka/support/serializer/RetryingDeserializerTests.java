@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.function.Function;
 
+import org.apache.kafka.common.errors.SerializationException;
+import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.Deserializer;
@@ -23,8 +25,11 @@ import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -49,6 +54,48 @@ class RetryingDeserializerTests {
 		ByteBuffer byteBuffer = StandardCharsets.UTF_8.encode("byteBuffer");
 		assertThat(rdes.deserialize("foo", new RecordHeaders(), byteBuffer)).isEqualTo("byteBuffer");
 		rdes.close();
+	}
+
+	@Test
+	void retryUsesTheDeclaredJsonTypeAfterReadFailure() {
+		Headers headers = new RecordHeaders();
+		headers.add("__TypeId__", Integer.class.getName().getBytes(StandardCharsets.UTF_8));
+		// Without the type header, the retry would read this value as a Long.
+		byte[] data = "2147483648".getBytes(StandardCharsets.UTF_8);
+		RetryPolicy policy = RetryPolicy.builder().maxRetries(1).delay(Duration.ZERO).build();
+		JacksonJsonDeserializer<Object> reader = spy(new JacksonJsonDeserializer<>(Object.class));
+		try (RetryingDeserializer<Object> retry = new RetryingDeserializer<>(reader, new RetryTemplate(policy))) {
+			assertThatExceptionOfType(SerializationException.class)
+					.isThrownBy(() -> retry.deserialize("topic", headers, data));
+			verify(reader, times(2)).deserialize("topic", headers, data);
+			assertThat(headers.lastHeader("__TypeId__")).isNull();
+		}
+	}
+
+	@Test
+	void restoresHeadersOnlyBeforeEachByteBufferRetry() {
+		Headers headers = new RecordHeaders();
+		headers.add("trace", new byte[] { 1 }).add("type", null).add("trace", new byte[] { 2 });
+		Header[] original = headers.toArray();
+		Deserializer<String> delegate = new Deser() {
+
+			@Override
+			public String deserialize(String topic, Headers attempt, ByteBuffer data) {
+				assertThat(attempt.toArray()).containsExactly(original);
+				attempt.remove("trace");
+				if (this.n++ < 2) {
+					attempt.add("temporary", null);
+					throw new IllegalStateException("Transient failure");
+				}
+				return "ok";
+			}
+
+		};
+		RetryPolicy policy = RetryPolicy.builder().maxRetries(2).delay(Duration.ZERO).build();
+		try (RetryingDeserializer<String> retry = new RetryingDeserializer<>(delegate, new RetryTemplate(policy))) {
+			assertThat(retry.deserialize("topic", headers, ByteBuffer.allocate(1))).isEqualTo("ok");
+			assertThat(headers.toArray()).containsExactly(original[1]);
+		}
 	}
 
 	@Test

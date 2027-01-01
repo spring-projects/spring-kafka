@@ -116,11 +116,8 @@ They have no effect if you have provided `Serializer` and `Deserializer` instanc
 * `JacksonJsonDeserializer.KEY_TYPE_METHOD` (default `empty`): See xref:kafka/serdes.adoc#serdes-type-methods[Using Methods to Determine Types].
 * `JacksonJsonDeserializer.VALUE_TYPE_METHOD` (default `empty`): See xref:kafka/serdes.adoc#serdes-type-methods[Using Methods to Determine Types].
 
-Since version 2.2, the deserializer removes type information headers by default.
-`JacksonJsonDeserializer` removes them after a successful JSON read.
-If the read fails, `RetryingDeserializer` can use the same type information on the next attempt.
-If deserialization ultimately fails, the type headers can also reach the dead-letter topic.
-To retain the headers even after a successful read, set `removeTypeHeaders` to `false` directly on the deserializer or use the configuration property described earlier.
+Starting with version 2.2, the type information headers (if added by the serializer) are removed by the deserializer.
+You can revert to the previous behavior by setting the `removeTypeHeaders` property to `false`, either directly on the deserializer or with the configuration property described earlier.
 
 See also xref:tips.adoc#tip-json[Customizing the JacksonJsonSerializer and JacksonJsonDeserializer].
 
