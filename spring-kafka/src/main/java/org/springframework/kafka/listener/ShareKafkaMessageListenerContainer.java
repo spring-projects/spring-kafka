@@ -30,6 +30,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import org.apache.kafka.clients.consumer.AcknowledgeType;
 import org.apache.kafka.clients.consumer.AcknowledgementCommitCallback;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -63,6 +65,9 @@ import org.springframework.kafka.event.ShareConsumerStoppingEvent;
 import org.springframework.kafka.support.KafkaUtils;
 import org.springframework.kafka.support.ShareAcknowledgment;
 import org.springframework.kafka.support.micrometer.ContainerLifecycleMicrometerHolder;
+import org.springframework.kafka.support.micrometer.KafkaListenerObservation;
+import org.springframework.kafka.support.micrometer.KafkaListenerObservation.DefaultKafkaListenerObservationConvention;
+import org.springframework.kafka.support.micrometer.KafkaRecordReceiverContext;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -120,6 +125,7 @@ import org.springframework.util.StringUtils;
  * @author Junhyuk Park
  * @author João Guilherme Andrade Santos Jacinto
  * @author Karan Kumar Ratra
+ * @author Tanishq Choudhary
  *
  * @since 4.0
  *
@@ -528,6 +534,8 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		// commitSync() returns those failures instead of throwing. A user callback already receives them.
 		private final boolean reportSyncCommitFailures;
 
+		private final ObservationRegistry observationRegistry;
+
 		private final long ackTimeoutMs;
 
 		private final boolean autoRenewLocks;
@@ -570,6 +578,7 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			ContainerProperties.ShareAckMode shareAckMode = containerProperties.getShareAckMode();
 			this.isManualAckMode = ContainerProperties.ShareAckMode.MANUAL.equals(shareAckMode);
 			this.syncShareCommits = containerProperties.isSyncShareCommits();
+			this.observationRegistry = determineObservationRegistry(containerProperties);
 			this.ackTimeoutMs = containerProperties.getShareAcknowledgmentTimeout().toMillis();
 			this.autoRenewLocks = ContainerProperties.ShareAckMode.EXPLICIT.equals(shareAckMode)
 					&& containerProperties.isShareAutoRenewLocks();
@@ -636,6 +645,21 @@ public class ShareKafkaMessageListenerContainer<K, V>
 			String[] topics = containerProperties.getTopics();
 			Assert.notNull(topics,  "topics cannot be null");
 			this.consumer.subscribe(Arrays.asList(topics));
+		}
+
+		private ObservationRegistry determineObservationRegistry(ContainerProperties containerProperties) {
+			ObservationRegistry registry = containerProperties.getObservationRegistry();
+			if (registry.isNoop() && containerProperties.isObservationEnabled()) {
+				ApplicationContext applicationContext = getApplicationContext();
+				if (applicationContext != null) {
+					ObservationRegistry fromContext = applicationContext.getBeanProvider(ObservationRegistry.class)
+							.getIfUnique();
+					if (fromContext != null) {
+						registry = fromContext;
+					}
+				}
+			}
+			return registry;
 		}
 
 		private static ExecutorService newDispatchExecutor(@Nullable String consumerClientId) {
@@ -872,6 +896,18 @@ public class ShareKafkaMessageListenerContainer<K, V>
 		}
 
 		private void invokeListener(ConsumerRecord<K, V> record,
+				@Nullable ShareConsumerAcknowledgment acknowledgment) throws Exception {
+
+			Observation observation = KafkaListenerObservation.LISTENER_OBSERVATION.observation(
+					getContainerProperties().getObservationConvention(),
+					DefaultKafkaListenerObservationConvention.INSTANCE,
+					() -> new KafkaRecordReceiverContext(record, getListenerId(), this.clientId, this.consumerGroupId,
+							() -> null),
+					this.observationRegistry);
+			observation.observeChecked(() -> doInvokeListener(record, acknowledgment));
+		}
+
+		private void doInvokeListener(ConsumerRecord<K, V> record,
 				@Nullable ShareConsumerAcknowledgment acknowledgment) throws Exception {
 
 			if (this.genericListener instanceof AcknowledgingShareConsumerAwareMessageListener<?, ?> ackListener) {

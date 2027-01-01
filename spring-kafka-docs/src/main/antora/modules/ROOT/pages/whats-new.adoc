@@ -126,6 +126,13 @@ Previously the share consumer stack always created the adapter with no converter
 Listener result forwarding (`@SendTo` and reply handling) for share consumers remains a follow-up.
 See xref:kafka/kafka-queues.adoc[Kafka Queues (Share Consumers)].
 
+[[x42-share-listener-observation]]
+=== Observation for Share Consumer Listeners
+
+`ShareKafkaMessageListenerContainer` now records a `spring.kafka.listener` observation for each record when `observationEnabled` is `true` on the `ContainerProperties`, the same way as the classic listener containers.
+The `ObservationRegistry` comes from the container properties or, when none is set there, from the application context.
+See xref:kafka/micrometer.adoc#observation[Micrometer Observation].
+
 [[x42-header-mapper-from-user-header]]
 === Converted-Value `fromUserHeader` Overload for Header Mappers
 
