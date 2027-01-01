@@ -15,6 +15,7 @@ import org.apache.commons.logging.LogFactory;
 import org.apache.kafka.clients.producer.ProducerInterceptor;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.header.Headers;
 
 import org.springframework.core.log.LogAccessor;
 import org.springframework.util.Assert;
@@ -26,6 +27,7 @@ import org.springframework.util.Assert;
  * @param <V> the value type.
  *
  * @author Soby Chacko
+ * @author Kanaiya Thacker
  *
  * @since 3.0
  *
@@ -76,6 +78,20 @@ public class CompositeProducerInterceptor<K, V> implements ProducerInterceptor<K
 		for (ProducerInterceptor<K, V> interceptor : this.delegates) {
 			try {
 				interceptor.onAcknowledgement(metadata, exception);
+			}
+			catch (Exception e) {
+				// do not propagate interceptor exceptions, just log
+				CompositeProducerInterceptor.this.logger.warn(e, () ->  "Error executing interceptor onAcknowledgement callback: "
+						+ interceptor.toString());
+			}
+		}
+	}
+
+	@Override
+	public void onAcknowledgement(RecordMetadata metadata, Exception exception, Headers headers) {
+		for (ProducerInterceptor<K, V> interceptor : this.delegates) {
+			try {
+				interceptor.onAcknowledgement(metadata, exception, headers);
 			}
 			catch (Exception e) {
 				// do not propagate interceptor exceptions, just log

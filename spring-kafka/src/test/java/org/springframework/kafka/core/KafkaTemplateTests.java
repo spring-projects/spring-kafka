@@ -15,8 +15,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -37,10 +39,12 @@ import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.serialization.Serializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.assertj.core.api.Assertions;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -97,6 +101,7 @@ import static org.springframework.kafka.test.assertj.KafkaConditions.value;
  * @author Soby Chacko
  * @author Gurps Bassi
  * @author Minju Kim
+ * @author Kanaiya Thacker
  */
 @EmbeddedKafka(topics = { KafkaTemplateTests.INT_KEY_TOPIC, KafkaTemplateTests.STRING_KEY_TOPIC,
 		KafkaTemplateTests.RECEIVE_TOPIC })
@@ -580,7 +585,7 @@ public class KafkaTemplateTests {
 		CompletableFuture<SendResult<Integer, String>> resultCompletableFuture = template.sendDefault("foo");
 
 		verify(producerInterceptor, times(1)).onSend(any(ProducerRecord.class));
-		verify(producerInterceptor, times(1)).onAcknowledgement(any(RecordMetadata.class), Mockito.isNull());
+		verify(producerInterceptor, times(1)).onAcknowledgement(any(RecordMetadata.class), Mockito.isNull(), any(Headers.class));
 		assertThat(resultCompletableFuture.get(10, TimeUnit.SECONDS).getProducerRecord()).isEqualTo(new ProducerRecord<>("prod-interceptor-test-1", "bar"));
 	}
 
@@ -624,9 +629,94 @@ public class KafkaTemplateTests {
 
 		inOrder.verify(producerInterceptor1).onSend(any(ProducerRecord.class));
 		inOrder.verify(producerInterceptor2).onSend(any(ProducerRecord.class));
-		inOrder.verify(producerInterceptor1).onAcknowledgement(any(RecordMetadata.class), Mockito.isNull());
-		inOrder.verify(producerInterceptor2).onAcknowledgement(any(RecordMetadata.class), Mockito.isNull());
+		inOrder.verify(producerInterceptor1).onAcknowledgement(any(RecordMetadata.class), Mockito.isNull(), any(Headers.class));
+		inOrder.verify(producerInterceptor2).onAcknowledgement(any(RecordMetadata.class), Mockito.isNull(), any(Headers.class));
 		assertThat(result.get(10, TimeUnit.SECONDS).getProducerRecord()).isEqualTo(new ProducerRecord<>("prod-interceptor-test-3", "baz"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void producerInterceptorReceivesHeadersOfSentRecord(boolean composite) throws Exception {
+		DefaultKafkaProducerFactory<Integer, String> pf =
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(embeddedKafka));
+		KafkaTemplate<Integer, String> template = new KafkaTemplate<>(pf, true);
+		HeadersInterceptor interceptor = new HeadersInterceptor();
+		template.setProducerInterceptor(composite ? new CompositeProducerInterceptor<>(interceptor) : interceptor);
+		ProducerRecord<Integer, String> record = new ProducerRecord<>("prod-interceptor-test-4", "foo");
+		record.headers().add("fromCaller", new byte[] { 1 });
+
+		template.send(record).get(10, TimeUnit.SECONDS);
+
+		assertThat(interceptor.exceptions).containsOnlyNulls().hasSize(1);
+		assertThat(interceptor.headers).singleElement()
+				.satisfies(headers -> assertThat(headers).extracting(Header::key)
+						.containsExactly("fromCaller", "fromInterceptor"));
+		pf.destroy();
+	}
+
+	@ParameterizedTest
+	@ValueSource(booleans = { false, true })
+	void producerInterceptorReceivesHeadersWhenSendFails(boolean composite) {
+		TimeoutException failure = new TimeoutException("expected");
+		KafkaTemplate<Integer, String> template = new KafkaTemplate<>(failingProducerFactory(failure));
+		HeadersInterceptor interceptor = new HeadersInterceptor();
+		template.setProducerInterceptor(composite ? new CompositeProducerInterceptor<>(interceptor) : interceptor);
+
+		assertThat(template.send("prod-interceptor-test-4", "foo")).failsWithin(Duration.ofSeconds(10));
+
+		assertThat(interceptor.exceptions).containsExactly(failure);
+		assertThat(interceptor.headers).singleElement()
+				.satisfies(headers -> {
+					assertThat(headers).extracting(Header::key).containsExactly("fromInterceptor");
+					assertThatExceptionOfType(IllegalStateException.class)
+							.isThrownBy(() -> headers.add("late", new byte[0]));
+				});
+	}
+
+	@Test
+	void sendCompletesWhenProducerInterceptorFailsOnAcknowledgement() {
+		DefaultKafkaProducerFactory<Integer, String> pf =
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(embeddedKafka));
+		KafkaTemplate<Integer, String> template = new KafkaTemplate<>(pf, true);
+		AtomicBoolean called = new AtomicBoolean();
+		template.setProducerInterceptor(new HeadersInterceptor() {
+
+			@Override
+			public void onAcknowledgement(RecordMetadata metadata, Exception exception, Headers headers) {
+				called.set(true);
+				throw new IllegalStateException("expected");
+			}
+
+		});
+
+		assertThat(template.send("prod-interceptor-test-4", "foo")).succeedsWithin(Duration.ofSeconds(10));
+		assertThat(called).isTrue();
+		pf.destroy();
+	}
+
+	@Test
+	void producerInterceptorWithoutHeadersIsStillCalledOnce() {
+		DefaultKafkaProducerFactory<Integer, String> pf =
+				new DefaultKafkaProducerFactory<>(KafkaTestUtils.producerProps(embeddedKafka));
+		KafkaTemplate<Integer, String> template = new KafkaTemplate<>(pf, true);
+		PlainInterceptor interceptor = new PlainInterceptor();
+		template.setProducerInterceptor(interceptor);
+
+		assertThat(template.send("prod-interceptor-test-4", "foo")).succeedsWithin(Duration.ofSeconds(10));
+		assertThat(interceptor.exceptions).containsOnlyNulls().hasSize(1);
+		pf.destroy();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static ProducerFactory<Integer, String> failingProducerFactory(Exception failure) {
+		Producer<Integer, String> producer = mock(Producer.class);
+		willAnswer(inv -> {
+			inv.<Callback>getArgument(1).onCompletion(null, failure);
+			return new CompletableFuture<>();
+		}).given(producer).send(any(), any());
+		ProducerFactory<Integer, String> pf = mock(ProducerFactory.class);
+		given(pf.createProducer()).willReturn(producer);
+		return pf;
 	}
 
 	@Test
@@ -664,6 +754,43 @@ public class KafkaTemplateTests {
 		assertThatExceptionOfType(KafkaException.class)
 				.isThrownBy(() -> template.receive(Collections.singleton(tpoWithNullOffset)))
 				.withMessage("Offset supplied in TopicPartitionOffset is invalid: " + tpoWithNullOffset);
+	}
+
+	private static class PlainInterceptor implements ProducerInterceptor<Integer, String> {
+
+		final List<@Nullable Exception> exceptions = new CopyOnWriteArrayList<>();
+
+		@Override
+		public ProducerRecord<Integer, String> onSend(ProducerRecord<Integer, String> record) {
+			record.headers().add("fromInterceptor", new byte[] { 2 });
+			return record;
+		}
+
+		@Override
+		public void onAcknowledgement(RecordMetadata metadata, Exception exception) {
+			this.exceptions.add(exception);
+		}
+
+		@Override
+		public void close() {
+		}
+
+		@Override
+		public void configure(Map<String, ?> configs) {
+		}
+
+	}
+
+	private static class HeadersInterceptor extends PlainInterceptor {
+
+		final List<Headers> headers = new CopyOnWriteArrayList<>();
+
+		@Override
+		public void onAcknowledgement(RecordMetadata metadata, Exception exception, Headers headers) {
+			this.exceptions.add(exception);
+			this.headers.add(headers);
+		}
+
 	}
 
 }
