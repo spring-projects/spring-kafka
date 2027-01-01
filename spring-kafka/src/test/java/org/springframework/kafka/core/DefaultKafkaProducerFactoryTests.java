@@ -776,6 +776,20 @@ public class DefaultKafkaProducerFactoryTests {
 	}
 
 	@Test
+	void testCopyWithConfigurationOverrideKeepsMaxAgeAndSuffixStrategy() {
+		DefaultKafkaProducerFactory<String, String> pf = new DefaultKafkaProducerFactory<>(new HashMap<>());
+		pf.setTransactionIdPrefix("tx.");
+		pf.setMaxAge(Duration.ofMinutes(10));
+		TransactionIdSuffixStrategy suffixStrategy = new DefaultTransactionIdSuffixStrategy(5);
+		pf.setTransactionIdSuffixStrategy(suffixStrategy);
+		ProducerFactory<String, String> copy =
+				pf.copyWithConfigurationOverride(Map.of(ProducerConfig.LINGER_MS_CONFIG, 10));
+		assertThat(copy.getTransactionIdPrefix()).isEqualTo("tx.");
+		assertThat(KafkaTestUtils.getPropertyValue(copy, "maxAge")).isEqualTo(Duration.ofMinutes(10).toMillis());
+		assertThat(KafkaTestUtils.getPropertyValue(copy, "transactionIdSuffixStrategy")).isSameAs(suffixStrategy);
+	}
+
+	@Test
 	void testDefaultClientIdPrefixIsSpringBootApplicationName() {
 		final DefaultKafkaProducerFactory<String, String> pf = new DefaultKafkaProducerFactory<>(Map.of());
 		final Environment environment = mock(Environment.class);

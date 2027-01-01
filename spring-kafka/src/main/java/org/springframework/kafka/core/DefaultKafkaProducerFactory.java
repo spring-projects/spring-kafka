@@ -555,6 +555,8 @@ public class DefaultKafkaProducerFactory<K, V> extends KafkaResourceFactory
 				isConfigureSerializers());
 		newFactory.setPhysicalCloseTimeout((int) getPhysicalCloseTimeout().getSeconds());
 		newFactory.setProducerPerThread(isProducerPerThread());
+		newFactory.setMaxAge(Duration.ofMillis(this.maxAge));
+		newFactory.setTransactionIdSuffixStrategy(this.transactionIdSuffixStrategy);
 		for (ProducerPostProcessor<K, V> templatePostProcessor : getPostProcessors()) {
 			newFactory.addPostProcessor(templatePostProcessor);
 		}
