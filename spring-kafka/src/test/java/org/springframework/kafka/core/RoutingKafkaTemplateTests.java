@@ -11,10 +11,14 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 
+import io.micrometer.observation.ObservationRegistry;
+import io.micrometer.observation.tck.TestObservationRegistry;
+import io.micrometer.observation.tck.TestObservationRegistryAssert;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.common.PartitionInfo;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,6 +33,7 @@ import static org.mockito.Mockito.verify;
  * @author Gary Russell
  * @author Nathan Xu
  * @author Minju Kim
+ * @author WooSeung Kim
  *
  * @since 2.5
  *
@@ -77,6 +82,33 @@ public class RoutingKafkaTemplateTests {
 		RoutingKafkaTemplate template = new RoutingKafkaTemplate(map);
 		assertThat(template.partitionsFor("orders")).isSameAs(ordersPartitions);
 		assertThat(template.partitionsFor("payments")).isSameAs(paymentsPartitions);
+	}
+
+	@Test
+	public void observationWithKafkaAdminInContext() {
+		Producer<Object, Object> producer = mock();
+		given(producer.send(any(), any())).willReturn(new CompletableFuture<>());
+		ProducerFactory<Object, Object> producerFactory = mock();
+		given(producerFactory.createProducer()).willReturn(producer);
+		TestObservationRegistry observationRegistry = TestObservationRegistry.create();
+		try (GenericApplicationContext context = new GenericApplicationContext()) {
+			context.registerBean(KafkaAdmin.class, () -> mock());
+			context.registerBean(ObservationRegistry.class, () -> observationRegistry);
+			context.registerBean(RoutingKafkaTemplate.class, () -> {
+				RoutingKafkaTemplate template =
+						new RoutingKafkaTemplate(Map.of(Pattern.compile(".*"), producerFactory));
+				template.setObservationEnabled(true);
+				return template;
+			});
+			context.refresh();
+
+			RoutingKafkaTemplate template = context.getBean(RoutingKafkaTemplate.class);
+			assertThat(template.getKafkaAdmin()).isNull();
+			template.send("orders", "test");
+		}
+		verify(producer).send(any(), any());
+		TestObservationRegistryAssert.assertThat(observationRegistry)
+				.hasObservationWithNameEqualTo("spring.kafka.template");
 	}
 
 	@SuppressWarnings("unchecked")

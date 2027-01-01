@@ -95,6 +95,7 @@ import org.springframework.util.StringUtils;
  * @author Christian Fredriksson
  * @author Francois Rosiere
  * @author Minju Kim
+ * @author WooSeung Kim
  */
 public class KafkaTemplate<K, V> implements KafkaOperations<K, V>, ApplicationContextAware, BeanNameAware,
 		ApplicationListener<ContextStoppedEvent>, DisposableBean, SmartInitializingSingleton {
@@ -493,11 +494,15 @@ public class KafkaTemplate<K, V> implements KafkaOperations<K, V>, ApplicationCo
 						.getIfUnique(() -> this.observationRegistry);
 			}
 			if (this.kafkaAdmin == null) {
-				this.kafkaAdmin = this.applicationContext.getBeanProvider(KafkaAdmin.class).getIfUnique();
-				if (this.kafkaAdmin != null) {
+				KafkaAdmin admin = this.applicationContext.getBeanProvider(KafkaAdmin.class).getIfUnique();
+				if (admin != null) {
 					Object bootstrapServerConfig = this.producerFactory.getConfigurationProperties()
 							.get(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG);
-					Assert.state(bootstrapServerConfig != null, "'bootstrapServers' must not be null");
+					if (bootstrapServerConfig == null) {
+						// The producer's cluster is unknown; the context's admin may belong to a different one
+						return;
+					}
+					this.kafkaAdmin = admin;
 					String producerServers = bootstrapServerConfig.toString();
 					producerServers = removeLeadingAndTrailingBrackets(producerServers);
 					String adminServers = getAdminBootstrapAddress();
