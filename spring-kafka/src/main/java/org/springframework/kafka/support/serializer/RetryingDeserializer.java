@@ -6,9 +6,11 @@
 package org.springframework.kafka.support.serializer;
 
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.function.Function;
 
+import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.serialization.Deserializer;
 import org.jspecify.annotations.Nullable;
@@ -70,18 +72,52 @@ public class RetryingDeserializer<T> implements Deserializer<T> {
 
 	@Override
 	public @Nullable T deserialize(String topic, Headers headers, byte @Nullable [] data) {
-		return execute(() -> this.delegate.deserialize(topic, headers, data));
+		return execute(headers, () -> this.delegate.deserialize(topic, headers, data));
 	}
 
 	@Override
 	public @Nullable T deserialize(String topic, Headers headers, @Nullable ByteBuffer data) {
-		return execute(() -> this.delegate.deserialize(topic, headers,
+		return execute(headers, () -> this.delegate.deserialize(topic, headers,
 				data == null ? null : data.duplicate().order(data.order())));
 	}
 
 	@Override
 	public void close() {
 		this.delegate.close();
+	}
+
+	private @Nullable T execute(Headers headers, Retryable<@Nullable T> retryable) {
+		if (headers == null) {
+			return execute(retryable);
+		}
+		Header[] original = headers.toArray();
+		return execute(new Retryable<>() {
+
+			private boolean retry;
+
+			@Override
+			public @Nullable T execute() throws Throwable {
+				if (this.retry) {
+					restoreHeaders(headers, original);
+				}
+				this.retry = true;
+				return retryable.execute();
+			}
+
+		});
+	}
+
+	private static void restoreHeaders(Headers headers, Header[] original) {
+		Header[] current = headers.toArray();
+		if (Arrays.equals(current, original)) {
+			return;
+		}
+		for (Header header : current) {
+			headers.remove(header.key());
+		}
+		for (Header header : original) {
+			headers.add(header);
+		}
 	}
 
 	private @Nullable T execute(Retryable<@Nullable T> retryable) {
