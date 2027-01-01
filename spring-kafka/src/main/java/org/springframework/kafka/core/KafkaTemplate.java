@@ -42,6 +42,8 @@ import org.apache.kafka.common.Metric;
 import org.apache.kafka.common.MetricName;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.Headers;
+import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.jspecify.annotations.Nullable;
 
 import org.springframework.beans.factory.BeanNameAware;
@@ -95,6 +97,7 @@ import org.springframework.util.StringUtils;
  * @author Christian Fredriksson
  * @author Francois Rosiere
  * @author Minju Kim
+ * @author Kanaiya Thacker
  */
 public class KafkaTemplate<K, V> implements KafkaOperations<K, V>, ApplicationContextAware, BeanNameAware,
 		ApplicationListener<ContextStoppedEvent>, DisposableBean, SmartInitializingSingleton {
@@ -879,6 +882,16 @@ public class KafkaTemplate<K, V> implements KafkaOperations<K, V>, ApplicationCo
 		return producerRecord;
 	}
 
+	private static Headers acknowledgementHeaders(ProducerRecord<?, ?> producerRecord, @Nullable Exception exception) {
+		if (exception == null) {
+			return producerRecord.headers();
+		}
+		// A send can fail before the producer makes the headers read-only
+		RecordHeaders headers = new RecordHeaders(producerRecord.headers());
+		headers.setReadOnly();
+		return headers;
+	}
+
 	@SuppressWarnings("try")
 	private Callback buildCallback(final ProducerRecord<K, V> producerRecord, final Producer<K, V> producer,
 			final CompletableFuture<SendResult<K, V>> future, @Nullable Object sample, Observation observation) {
@@ -886,7 +899,8 @@ public class KafkaTemplate<K, V> implements KafkaOperations<K, V>, ApplicationCo
 		return (metadata, exception) -> {
 			try {
 				if (this.producerInterceptor != null) {
-					this.producerInterceptor.onAcknowledgement(metadata, exception);
+					this.producerInterceptor.onAcknowledgement(metadata, exception,
+							acknowledgementHeaders(producerRecord, exception));
 				}
 			}
 			catch (Exception e) {
