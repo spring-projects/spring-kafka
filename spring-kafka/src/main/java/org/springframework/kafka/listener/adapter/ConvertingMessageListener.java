@@ -15,7 +15,6 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.kafka.listener.AcknowledgingConsumerAwareMessageListener;
 import org.springframework.kafka.listener.AcknowledgingMessageListener;
 import org.springframework.kafka.listener.ConsumerAwareMessageListener;
-import org.springframework.kafka.listener.DelegatingMessageListener;
 import org.springframework.kafka.listener.MessageListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.kafka.support.KafkaHeaderMapper;
@@ -37,14 +36,14 @@ import org.springframework.util.Assert;
  * @param <V> the desired value type after conversion.
  *
  * @author Adrian Chlebosz
+ * @author Kanaiya Thacker
  * @since 3.0
- * @see DelegatingMessageListener
+ * @see org.springframework.kafka.listener.DelegatingMessageListener
  * @see AcknowledgingConsumerAwareMessageListener
  */
 @SuppressWarnings("rawtypes")
-public class ConvertingMessageListener<V> implements DelegatingMessageListener<MessageListener>, AcknowledgingConsumerAwareMessageListener<Object, Object> {
-
-	private final MessageListener delegate;
+public class ConvertingMessageListener<V> extends AbstractDelegatingMessageListenerAdapter<MessageListener>
+		implements AcknowledgingConsumerAwareMessageListener<Object, Object> {
 
 	private final Class<V> desiredValueType;
 
@@ -61,12 +60,16 @@ public class ConvertingMessageListener<V> implements DelegatingMessageListener<M
 	 * @param desiredValueType the {@link Class} setting desired type of {@link ConsumerRecord}'s value.
 	 */
 	public ConvertingMessageListener(MessageListener<?, V> delegateMessageListener, Class<V> desiredValueType) {
-		Assert.notNull(delegateMessageListener, "'delegateMessageListener' cannot be null");
+		super(requireDelegate(delegateMessageListener));
 		Assert.notNull(desiredValueType, "'desiredValueType' cannot be null");
-		this.delegate = delegateMessageListener;
 		this.desiredValueType = desiredValueType;
 
 		this.messageConverter = new GenericMessageConverter();
+	}
+
+	private static MessageListener<?, ?> requireDelegate(MessageListener<?, ?> delegateMessageListener) {
+		Assert.notNull(delegateMessageListener, "'delegateMessageListener' cannot be null");
+		return delegateMessageListener;
 	}
 
 	/**
@@ -92,6 +95,21 @@ public class ConvertingMessageListener<V> implements DelegatingMessageListener<M
 	@Override
 	public MessageListener getDelegate() {
 		return this.delegate;
+	}
+
+	@Override
+	public void onMessage(ConsumerRecord<Object, Object> receivedRecord) {
+		onMessage(receivedRecord, null, null);
+	}
+
+	@Override
+	public void onMessage(ConsumerRecord<Object, Object> receivedRecord, @Nullable Acknowledgment acknowledgment) {
+		onMessage(receivedRecord, acknowledgment, null);
+	}
+
+	@Override
+	public void onMessage(ConsumerRecord<Object, Object> receivedRecord, @Nullable Consumer<?, ?> consumer) {
+		onMessage(receivedRecord, null, consumer);
 	}
 
 	@Override
