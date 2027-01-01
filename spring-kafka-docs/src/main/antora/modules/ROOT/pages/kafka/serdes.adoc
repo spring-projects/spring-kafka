@@ -382,6 +382,7 @@ Map order only matters when a value is assignable to two _unrelated_ keys (for e
 Starting with version 2.8, the `DelegatingByTopicSerializer` and `DelegatingByTopicDeserializer` allow selection of a serializer/deserializer based on the topic name.
 Regex ``Pattern``s are used to lookup the instance to use.
 The map can be configured using a constructor, or via properties (a comma delimited list of `pattern:serializer`).
+When a topic matches more than one pattern, the first match is used, so add more specific patterns at the beginning and use an ordered `Map`, such as a `LinkedHashMap`.
 
 [source, java]
 ----

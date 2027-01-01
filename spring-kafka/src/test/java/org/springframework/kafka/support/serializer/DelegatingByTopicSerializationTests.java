@@ -8,6 +8,7 @@ package org.springframework.kafka.support.serializer;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -17,9 +18,12 @@ import org.apache.kafka.common.serialization.ByteArraySerializer;
 import org.apache.kafka.common.serialization.BytesDeserializer;
 import org.apache.kafka.common.serialization.BytesSerializer;
 import org.apache.kafka.common.serialization.Deserializer;
+import org.apache.kafka.common.serialization.DoubleSerializer;
 import org.apache.kafka.common.serialization.IntegerDeserializer;
 import org.apache.kafka.common.serialization.IntegerSerializer;
+import org.apache.kafka.common.serialization.LongSerializer;
 import org.apache.kafka.common.serialization.Serializer;
+import org.apache.kafka.common.serialization.ShortSerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.Test;
@@ -35,6 +39,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
  * @author Rene Choi
  * @author Ngoc Nhan
  * @author sjack z
+ * @author Kanaiya Thacker
  *
  * @since 2.8
  *
@@ -255,6 +260,54 @@ public class DelegatingByTopicSerializationTests {
 		assertThat(deserializer.deserialize("other", null, "abc".getBytes(StandardCharsets.UTF_16))).isEqualTo("abc");
 	}
 
+	@Test
+	void overlappingPatternsAreMatchedInConstructorMapOrder() {
+		Map<Pattern, Serializer<?>> delegates = new LinkedHashMap<>();
+		delegates.put(Pattern.compile("topic1"), new BytesSerializer());
+		delegates.put(Pattern.compile("topic.*"), new IntegerSerializer());
+		delegates.put(Pattern.compile("top.*"), new LongSerializer());
+		delegates.put(Pattern.compile("to.*"), new ShortSerializer());
+		delegates.put(Pattern.compile("t.*"), new DoubleSerializer());
+		delegates.put(Pattern.compile(".*"), new StringSerializer());
+		assertThatPatternsAreMatchedInOrder(new DelegatingByTopicSerializer(delegates, new ByteArraySerializer()));
+	}
+
+	@Test
+	void overlappingPatternsAreMatchedInMapConfigOrder() {
+		Map<String, Object> delegates = new LinkedHashMap<>();
+		delegates.put("topic1", new BytesSerializer());
+		delegates.put("topic.*", IntegerSerializer.class);
+		delegates.put("top.*", LongSerializer.class.getName());
+		delegates.put("to.*", new ShortSerializer());
+		delegates.put("t.*", DoubleSerializer.class);
+		delegates.put(".*", StringSerializer.class.getName());
+		DelegatingByTopicSerializer serializer = new DelegatingByTopicSerializer();
+		serializer.configure(Map.of(DelegatingByTopicSerializer.VALUE_SERIALIZATION_TOPIC_CONFIG, delegates), false);
+		assertThatPatternsAreMatchedInOrder(serializer);
+	}
+
+	@Test
+	void overlappingPatternsAreMatchedInPropertyConfigOrder() {
+		DelegatingByTopicSerializer serializer = new DelegatingByTopicSerializer();
+		serializer.configure(Map.of(DelegatingByTopicSerializer.VALUE_SERIALIZATION_TOPIC_CONFIG,
+				"topic1:" + BytesSerializer.class.getName()
+						+ ", topic.*:" + IntegerSerializer.class.getName()
+						+ ", top.*:" + LongSerializer.class.getName()
+						+ ", to.*:" + ShortSerializer.class.getName()
+						+ ", t.*:" + DoubleSerializer.class.getName()
+						+ ", .*:" + StringSerializer.class.getName()), false);
+		assertThatPatternsAreMatchedInOrder(serializer);
+	}
+
+	private void assertThatPatternsAreMatchedInOrder(DelegatingByTopicSerializer serializer) {
+		assertThat(serializer.findDelegate("topic1")).isInstanceOf(BytesSerializer.class);
+		assertThat(serializer.findDelegate("topic2")).isInstanceOf(IntegerSerializer.class);
+		assertThat(serializer.findDelegate("top")).isInstanceOf(LongSerializer.class);
+		assertThat(serializer.findDelegate("to")).isInstanceOf(ShortSerializer.class);
+		assertThat(serializer.findDelegate("t")).isInstanceOf(DoubleSerializer.class);
+		assertThat(serializer.findDelegate("other")).isInstanceOf(StringSerializer.class);
+	}
+
 	private void assertThatSerializer(DelegatingByTopicSerializer serializer) {
 		assertThat(serializer.findDelegate("foo")).isInstanceOf(BytesSerializer.class);
 		assertThat(serializer.findDelegate("bar")).isInstanceOf(IntegerSerializer.class);
@@ -267,6 +320,30 @@ public class DelegatingByTopicSerializationTests {
 		assertThat(deserializer.findDelegate("bar")).isInstanceOf(IntegerDeserializer.class);
 		assertThat(deserializer.findDelegate("baz")).isInstanceOf(StringDeserializer.class);
 		assertThat(deserializer.findDelegate("defaultTopic")).isInstanceOf(ByteArrayDeserializer.class);
+	}
+
+	@Test
+	void delegatesCanBeAddedAndRemovedConcurrently() throws Exception {
+		DelegatingByTopicSerializer serializer =
+				new DelegatingByTopicSerializer(new LinkedHashMap<>(), new ByteArraySerializer());
+		for (int i = 0; i < 200; i++) {
+			serializer.addDelegate(Pattern.compile("base" + i), new StringSerializer());
+		}
+		java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+		java.util.List<java.util.concurrent.Future<?>> tasks = new java.util.ArrayList<>();
+		for (String prefix : java.util.List.of("one", "two")) {
+			tasks.add(executor.submit(() -> {
+				for (int i = 0; i < 20000; i++) {
+					Pattern pattern = Pattern.compile(prefix + i);
+					serializer.addDelegate(pattern, new StringSerializer());
+					serializer.removeDelegate(pattern);
+				}
+			}));
+		}
+		for (java.util.concurrent.Future<?> task : tasks) {
+			task.get();
+		}
+		executor.shutdown();
 	}
 
 }
