@@ -184,6 +184,7 @@ import org.springframework.util.StringUtils;
  * @author WooSeung Kim
  * @author Seongyun Hwang
  * @author SeongHun Na
+ * @author Kanaiya Thacker
  */
 public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 		extends AbstractMessageListenerContainer<K, V> implements ConsumerPauseResumeEventPublisher {
@@ -1577,7 +1578,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 			}
 			if (!this.firstPoll && this.definedPartitions != null && this.consumerSeekAwareListener != null) {
 				this.firstPoll = true;
-				this.consumerSeekAwareListener.onFirstPoll();
+				notifyFirstPoll(this.consumerSeekAwareListener);
 			}
 			if (records != null && records.count() == 0 && this.isCountAck && this.count > 0) {
 				commitIfNecessary();
@@ -1683,6 +1684,15 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 								KafkaMessageListenerContainer.this.thisOrParentContainer);
 					}
 				}
+			}
+		}
+
+		private void notifyFirstPoll(ConsumerSeekAware seekAwareListener) {
+			try {
+				seekAwareListener.onFirstPoll();
+			}
+			catch (Exception ex) {
+				this.logger.error(ex, "Listener threw an exception from onFirstPoll()");
 			}
 		}
 
@@ -4321,7 +4331,7 @@ public class KafkaMessageListenerContainer<K, V> // NOSONAR line count
 						&& ListenerConsumer.this.consumerSeekAwareListener != null) {
 
 					ListenerConsumer.this.firstPoll = true;
-					ListenerConsumer.this.consumerSeekAwareListener.onFirstPoll();
+					notifyFirstPoll(ListenerConsumer.this.consumerSeekAwareListener);
 				}
 				if (ListenerConsumer.this.commonErrorHandler != null) {
 					ListenerConsumer.this.commonErrorHandler.onPartitionsAssigned(ListenerConsumer.this.consumer,

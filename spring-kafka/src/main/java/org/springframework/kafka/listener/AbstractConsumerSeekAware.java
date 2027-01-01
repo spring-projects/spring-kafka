@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
  * @author Borahm Lee
  * @author Yash Kadam
  * @author Minju Kim
+ * @author Kanaiya Thacker
  *
  * @since 2.3
  *
@@ -47,7 +48,11 @@ public abstract class AbstractConsumerSeekAware implements ConsumerSeekAware {
 		ConsumerSeekCallback threadCallback = this.callbackForThread.get(Thread.currentThread());
 		if (threadCallback != null) {
 			assignments.keySet().forEach(tp -> {
-				this.topicToCallbacks.computeIfAbsent(tp, key -> new ArrayList<>()).add(threadCallback);
+				this.topicToCallbacks.compute(tp, (key, callbacks) -> {
+					List<ConsumerSeekCallback> updated = callbacks == null ? new ArrayList<>() : callbacks;
+					updated.add(threadCallback);
+					return updated;
+				});
 				this.callbackToTopics.computeIfAbsent(threadCallback, key -> new LinkedList<>()).add(tp);
 			});
 		}
@@ -76,15 +81,10 @@ public abstract class AbstractConsumerSeekAware implements ConsumerSeekAware {
 		if (callback != null) {
 			List<TopicPartition> topics = this.callbackToTopics.remove(callback);
 			if (topics != null) {
-				topics.forEach(topic -> {
-					List<ConsumerSeekCallback> callbacks = this.topicToCallbacks.get(topic);
-					if (callbacks != null) {
-						callbacks.remove(callback);
-						if (callbacks.isEmpty()) {
-							this.topicToCallbacks.remove(topic);
-						}
-					}
-				});
+				topics.forEach(topic -> this.topicToCallbacks.computeIfPresent(topic, (key, callbacks) -> {
+					callbacks.remove(callback);
+					return callbacks.isEmpty() ? null : callbacks;
+				}));
 			}
 		}
 	}
