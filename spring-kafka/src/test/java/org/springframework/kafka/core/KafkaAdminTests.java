@@ -35,6 +35,10 @@ import org.apache.kafka.clients.admin.DescribeTopicsResult;
 import org.apache.kafka.clients.admin.NewPartitions;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.clients.admin.AlterPartitionReassignmentsResult;
+import org.apache.kafka.clients.admin.NewPartitionReassignment;
+import org.apache.kafka.common.Node;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.TopicPartitionInfo;
 import org.apache.kafka.common.config.ConfigResource;
@@ -500,6 +504,54 @@ public class KafkaAdminTests {
 				.containsExactlyInAnyOrder(
 						tuple(TopicConfig.RETENTION_MS_CONFIG, "2000"),
 						tuple(TopicConfig.RETENTION_BYTES_CONFIG, "2048"));
+	}
+
+	@Test
+	void replicationFactorMismatchAltersPartitionReassignments() {
+		Node broker0 = new Node(0, "host0", 9092);
+		Node broker1 = new Node(1, "host1", 9092);
+		Node broker2 = new Node(2, "host2", 9092);
+		TopicDescription orders = new TopicDescription("orders", false,
+				List.of(new TopicPartitionInfo(0, broker1, List.of(broker1), List.of(broker1))));
+		TopicDescription payments = new TopicDescription("payments", false,
+				List.of(new TopicPartitionInfo(0, broker2, List.of(broker0, broker1, broker2),
+						List.of(broker0, broker1, broker2))));
+		Admin adminClient = mock();
+		DescribeTopicsResult describeTopicsResult = mock();
+		given(describeTopicsResult.topicNameValues()).willReturn(Map.of(
+				"orders", KafkaFuture.completedFuture(orders),
+				"payments", KafkaFuture.completedFuture(payments)));
+		given(describeTopicsResult.allTopicNames()).willReturn(KafkaFuture.completedFuture(
+				Map.of("orders", orders, "payments", payments)));
+		given(adminClient.describeTopics(any())).willReturn(describeTopicsResult);
+		DescribeClusterResult describeClusterResult = mock();
+		given(describeClusterResult.nodes())
+				.willReturn(KafkaFuture.completedFuture(List.of(broker0, broker1, broker2)));
+		given(adminClient.describeCluster()).willReturn(describeClusterResult);
+		AlterPartitionReassignmentsResult alterResult = mock();
+		given(alterResult.all()).willReturn(KafkaFuture.completedFuture(null));
+		given(adminClient.alterPartitionReassignments(any())).willReturn(alterResult);
+		KafkaAdmin kafkaAdmin = new KafkaAdmin(Map.of()) {
+
+			@Override
+			protected Admin createAdmin() {
+				return adminClient;
+			}
+
+		};
+		kafkaAdmin.setModifyTopicReplicationFactor(true);
+
+		kafkaAdmin.createOrModifyTopics(
+				TopicBuilder.name("orders").partitions(1).replicas(3).build(),
+				TopicBuilder.name("payments").partitions(1).replicas(1).build());
+
+		ArgumentCaptor<Map<TopicPartition, Optional<NewPartitionReassignment>>> captor = ArgumentCaptor.captor();
+		verify(adminClient).alterPartitionReassignments(captor.capture());
+		assertThat(captor.getValue()).hasSize(2);
+		assertThat(captor.getValue().get(new TopicPartition("orders", 0)).orElseThrow().targetReplicas())
+				.containsExactly(1, 0, 2);
+		assertThat(captor.getValue().get(new TopicPartition("payments", 0)).orElseThrow().targetReplicas())
+				.containsExactly(2);
 	}
 
 	@Configuration

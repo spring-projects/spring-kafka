@@ -72,6 +72,11 @@ The context then fails to initialize.
 
 NOTE: If the broker supports it (1.0.0 or higher), the admin increases the number of partitions if it is found that an existing topic has fewer partitions than the `NewTopic.numPartitions`.
 
+Starting with version 4.3, if the admin's `modifyTopicReplicationFactor` property is set to `true`, the admin also compares the replication factor of an existing topic with `NewTopic.replicationFactor` and alters partition reassignments when they differ.
+Increasing the replication factor assigns additional brokers to each partition; decreasing it drops replicas, keeping the current leader.
+Topics declared with explicit replica assignments are skipped, as are topics whose desired replication factor exceeds the number of brokers.
+This is opt-in because a reassignment moves data between brokers and should not happen implicitly at startup.
+
 Starting with version 2.7, the `KafkaAdmin` provides methods to create and examine topics at runtime.
 Starting with version 4.0, it also provides a method to delete topics.
 
