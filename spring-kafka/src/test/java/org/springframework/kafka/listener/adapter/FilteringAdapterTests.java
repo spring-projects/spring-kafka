@@ -14,6 +14,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.kafka.listener.BatchAcknowledgingConsumerAwareMessageListener;
 import org.springframework.kafka.listener.BatchAcknowledgingMessageListener;
 import org.springframework.kafka.support.Acknowledgment;
 
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.only;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * @author Gary Russell
@@ -102,6 +104,36 @@ public class FilteringAdapterTests {
 		verify(listener, never()).onMessage(any(List.class), any(Acknowledgment.class));
 		verify(listener, never()).onMessage(any(List.class), any(KafkaConsumer.class));
 		verify(listener, never()).onMessage(any(List.class));
+	}
+
+	@Test
+	public void listener_should_not_be_invoked_on_emptyList_and_ignoreEmptyBatch_true_without_ack() {
+		// Given :
+		RecordFilterStrategy<String, String> filter = new RecordFilterStrategy<>() {
+
+			@Override
+			public boolean filter(ConsumerRecord<String, String> consumerRecord) {
+				return true;
+			}
+
+			@Override
+			public boolean ignoreEmptyBatch() {
+				return true;
+			}
+		};
+
+		// The listener type behind every batch @KafkaListener
+		BatchAcknowledgingConsumerAwareMessageListener<String, String> listener = mock();
+		FilteringBatchMessageListenerAdapter<String, String> adapter =
+				new FilteringBatchMessageListenerAdapter<>(listener, filter);
+		List<ConsumerRecord<String, String>> consumerRecords = new ArrayList<>();
+		consumerRecords.add(new ConsumerRecord<>("hello-topic", 1, 1, "hello-key", "hello-value"));
+
+		// When : the container provides an acknowledgment only for the manual ack modes
+		adapter.onMessage(consumerRecords, null, null);
+
+		// Then
+		verifyNoInteractions(listener);
 	}
 
 	@SuppressWarnings("unchecked")
