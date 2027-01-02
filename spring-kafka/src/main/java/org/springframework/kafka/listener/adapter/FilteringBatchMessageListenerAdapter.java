@@ -75,10 +75,10 @@ public class FilteringBatchMessageListenerAdapter<K, V>
 		final List<ConsumerRecord<K, V>> consumerRecords = recordFilterStrategy.filterBatch(records);
 		Assert.state(consumerRecords != null, "filter returned null from filterBatch");
 
-		if (recordFilterStrategy.ignoreEmptyBatch() &&
-			consumerRecords.isEmpty() &&
-			acknowledgment != null) {
-			acknowledgment.acknowledge();
+		if (recordFilterStrategy.ignoreEmptyBatch() && consumerRecords.isEmpty()) {
+			if (acknowledgment != null) {
+				acknowledgment.acknowledge();
+			}
 		}
 		else if (!consumerRecords.isEmpty() || this.consumerAware
 			|| (!this.ackDiscarded && this.delegateType.equals(ListenerType.ACKNOWLEDGING))) {
